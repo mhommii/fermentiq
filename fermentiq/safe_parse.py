@@ -9,6 +9,7 @@ nothing about the file is logged.
 import io
 import multiprocessing as mp
 import resource
+import threading
 
 import pdfplumber
 
@@ -17,6 +18,9 @@ from .parse_record import RecordError, parse_record
 MAX_PAGES = 30  # the typed batch record is about 10 pages
 TIMEOUT_S = 20  # the sample parses in about 1.5 s
 MEMORY_LIMIT_BYTES = 1024 ** 3  # 1 GB for the child, so a "PDF bomb" can't use up the server's memory
+MAX_PARALLEL = 2  # at most this many PDFs are read at once, across all visitors (each child may use 1 GB)
+QUEUE_WAIT_S = 30  # how long a visitor waits for a free slot before being asked to try again
+_slots = threading.BoundedSemaphore(MAX_PARALLEL)  # Streamlit runs every session in one process
 PDF_SIGNATURE = b"%PDF-"
 
 NOT_A_PDF = "This file isn't a PDF. Upload the typed batch record saved as a PDF"
@@ -55,8 +59,20 @@ def _child_main(conn, worker, payload, memory_limit):
         conn.close()
 
 
-def run_in_child(worker, payload, timeout_s, memory_limit=MEMORY_LIMIT_BYTES):
-    """Run worker(payload) in a fresh process; stop it after timeout_s seconds or at memory_limit bytes."""
+def run_in_child(worker, payload, timeout_s, memory_limit=MEMORY_LIMIT_BYTES, queue_wait_s=QUEUE_WAIT_S):
+    """Run worker(payload) in a fresh process; stop it after timeout_s seconds or at memory_limit bytes.
+
+    Waits for one of MAX_PARALLEL slots first, so many uploads at once can't run the server out of memory.
+    """
+    if not _slots.acquire(timeout=queue_wait_s):
+        raise UploadRejected("The app is busy reading other files. Please try again in a minute")
+    try:
+        return _run(worker, payload, timeout_s, memory_limit)
+    finally:
+        _slots.release()
+
+
+def _run(worker, payload, timeout_s, memory_limit):
     ctx = mp.get_context("spawn")  # a clean interpreter: safe next to Streamlit's threads
     parent_conn, child_conn = ctx.Pipe(duplex=False)
     child = ctx.Process(target=_child_main, args=(child_conn, worker, payload, memory_limit), daemon=True)
