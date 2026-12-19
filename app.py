@@ -3,24 +3,24 @@
 Run locally:  streamlit run app.py   (or double-click "Start FermentIQ App.bat")
 
 Privacy: uploads are analyzed in memory for this browser session only. Nothing from the
-file is saved to disk or shared between visitors; only an anonymous count is kept (fermentiq/usage.py).
+file is saved to disk, logged, or shared between visitors. Every upload goes through
+fermentiq/safe_parse.py (real-PDF check, page limit, time limit).
 """
 
-import io
 import os
 from pathlib import Path
 
 import pandas as pd
 import streamlit as st
 
-from fermentiq import about, usage
+from fermentiq import about
 from fermentiq.charts import ALL_CHARTS, render_png
 from fermentiq.checks import run_checks
 from fermentiq.exports import build_chart_zip, build_excel, build_pdf
 from fermentiq.html_report import ISSUE_NAMES, SEVERITY_LABELS, build_html_report, run_title, sample_label
 from fermentiq.kinetics import analyze
-from fermentiq.parse_record import parse_record
 from fermentiq.report import interpretation, questions_for_review, run_id, verdict
+from fermentiq.safe_parse import parse_upload
 from fermentiq.settings import GRAM_TYPES, AnalysisSettings
 from fermentiq.style import DEFAULT_THEME, THEMES
 
@@ -33,7 +33,7 @@ DEFAULTS = AnalysisSettings()
 st.set_page_config(page_title="FermentIQ", page_icon=":material/science:", layout="wide")
 state = st.session_state
 state.setdefault("analyses", {})  # (file key, settings) -> analysis, for this browser session only
-state.setdefault("counted", set())  # file keys already added to the anonymous counter
+state.setdefault("records", {})  # file key -> parsed record, so changing a setting doesn't re-read the PDF
 
 
 # ---------- analysis (in memory) ----------
@@ -42,21 +42,17 @@ def analyse(key, name, data, settings):
     cache_key = (key, settings)
     if cache_key not in state.analyses:
         try:
-            record = parse_record(io.BytesIO(data), source_name=name)
+            if key not in state.records:  # checked and parsed in a separate, time-limited process
+                state.records[key] = parse_upload(data, name)
+            record = state.records[key]
             findings = run_checks(record, settings)
             kin = analyze(record, settings)
             state.analyses[cache_key] = {"record": record, "findings": findings, "kin": kin}
-            ok = True
         except ValueError as error:  # FermentIQ's own plain-language messages
             state.analyses[cache_key] = {"error": f"Reason: {error}."}
-            ok = False
-        except Exception:  # damaged file, scan, or not a PDF: no technical traceback for visitors
-            state.analyses[cache_key] = {"error": "The file couldn't be read. Make sure it's the typed batch "
-                                                  "record PDF, not a scan or photo."}
-            ok = False
-        if key not in state.counted and key != "sample":  # count each uploaded file once, never the demo
-            state.counted.add(key)
-            usage.record(success=ok)
+        except Exception:  # anything unexpected: no technical traceback for visitors
+            state.analyses[cache_key] = {"error": "Reason: the file couldn't be read. Make sure it's the "
+                                                  "typed batch record PDF, not a scan or photo."}
     return state.analyses[cache_key]
 
 
@@ -78,6 +74,8 @@ with st.sidebar:
     live = {key for key, _, _ in sources}
     for cache_key in [k for k in state.analyses if k[0] not in live]:
         del state.analyses[cache_key]
+    for file_key in [k for k in state.records if k not in live]:
+        del state.records[file_key]
 
     current = sources[0] if sources else None
     if len(sources) > 1:
@@ -131,8 +129,7 @@ with st.sidebar:
                            width="stretch")
 
     st.divider()
-    st.caption(":material/lock: Files are analyzed in memory and never stored. "
-               f"{usage.records_checked()} batch records checked since the app last started.")
+    st.caption(":material/lock: Files are analyzed in memory and never stored.")
     st.markdown(f"Built by **{about.AUTHOR}**  \n[GitHub]({about.GITHUB_URL}) · [LinkedIn]({about.LINKEDIN_URL})")
 
 
@@ -171,7 +168,7 @@ def welcome():
     st.markdown("FermentIQ reads the typed **BioFlo 120 E. coli batch record** form (process table, pellet and "
                 "Gram stain table, OD600 table). Scans, photos and other forms are rejected with a clear message.\n\n"
                 "Your file is analyzed in memory on the app's server for your session only. It is never saved, "
-                "logged or shown to anyone else. The only thing kept is an anonymous count of records checked.")
+                "logged or shown to anyone else.")
 
     st.subheader("About")
     st.markdown(f"FermentIQ is a biomanufacturing portfolio project by **{about.AUTHOR}**, built to turn paper-style "

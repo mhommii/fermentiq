@@ -9,6 +9,10 @@ font = "sans serif"
 
 [server]
 maxUploadSize = 20  # MB; batch records are well under this
+# Keep both on in production. The devcontainer turns them off on its command line for the Codespaces
+# preview only; command-line flags override this file, so they never reach Streamlit Cloud.
+enableXsrfProtection = true
+enableCORS = true
 
 [browser]
 gatherUsageStats = false  # don't send Streamlit usage telemetry

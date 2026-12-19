@@ -56,8 +56,9 @@ python -m fermentiq "record.pdf" --theme lab
 ```
 
 ## Privacy
-- Uploads are analyzed in memory for your session only. Nothing from the file is saved or shown to anyone
-  else; the app keeps only an anonymous count of records checked.
+- Uploads are analyzed in memory for your session only. Nothing from the file is saved, logged or shown to
+  anyone else. Each upload must be a real PDF of at most 30 pages, and it is read in a separate process
+  that is stopped after 20 seconds, so one bad file can't freeze the app.
 - The sample record in `samples/` is a real run with every identity removed: no institution logo or name,
   no metadata, initials replaced with neutral codes, group name and free-text notes removed. Measurements
   are unchanged. It was made with `scripts/make_public_sample.py`, which refuses to save the sample if
