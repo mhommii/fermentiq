@@ -19,7 +19,7 @@ from fermentiq.checks import run_checks
 from fermentiq.exports import build_chart_zip, build_excel, build_pdf
 from fermentiq.html_report import ISSUE_NAMES, SEVERITY_LABELS, build_html_report, run_title, sample_label
 from fermentiq.kinetics import analyze
-from fermentiq.report import interpretation, questions_for_review, run_id, verdict
+from fermentiq.report import interpretation, md_escape, md_list, questions_for_review, run_id, verdict
 from fermentiq.safe_parse import parse_upload
 from fermentiq.settings import GRAM_TYPES, AnalysisSettings
 from fermentiq.style import DEFAULT_THEME, THEMES
@@ -181,6 +181,7 @@ def show_report(name, result):
     df, mu, fit = kin["table"], kin["mu_max"], kin["logistic"]
     organism, equipment, group, run_date = run_title(record, kin)
     st.title("Batch Record Review")
+    organism, equipment, group, run_date, name = map(md_escape, (organism, equipment, group, run_date, name))
     st.caption(f"{organism} growth in {equipment} · {group} · {run_date} · {len(df)} samples · "
                f"{df['t_min'].max():.0f} min run · {name}")
 
@@ -205,10 +206,10 @@ def show_report(name, result):
         left, right = st.columns(2)
         with left:
             st.subheader("Key observations")
-            st.markdown(interpretation(findings, kin))
+            st.markdown(md_list(interpretation(findings, kin)))
         with right:
             st.subheader("Questions for review")
-            st.markdown(questions_for_review(findings, df))
+            st.markdown(md_list(questions_for_review(findings, df), numbered=True))
 
     with findings_tab:
         chosen = st.pills("Severity", list(SEVERITY_LABELS), selection_mode="multi",
@@ -255,6 +256,6 @@ if not current:
     welcome()
 elif "error" in result:
     st.title("Batch Record Review")
-    st.error(f"**{current[1]}** couldn't be analyzed. {result['error']}")
+    st.error(f"**{md_escape(current[1])}** couldn't be analyzed. {md_escape(result['error'])}")
 else:
     show_report(current[1], result)

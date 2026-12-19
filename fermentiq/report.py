@@ -1,6 +1,23 @@
 """Shared report text: run ids, plain-language observations and questions for review."""
 
+import re
 from datetime import datetime
+
+# Every ASCII punctuation mark can be backslash-escaped in Markdown; escaping all of them also stops
+# Streamlit's own syntax (:red[...], :material/...:, $math$) and links or remote images ![](url).
+_MD_SPECIAL = re.compile(r"([!-/:-@\[-`{-~])")
+
+
+def md_escape(text):
+    """Make text from a PDF show literally in st.markdown: no links, images, formatting or new lines."""
+    return _MD_SPECIAL.sub(r"\\\1", " ".join(str(text).split()))
+
+
+def md_list(markdown_lines, numbered=False):
+    """Rebuild a '- item' or '1. item' list from report.py with every item escaped (same split as the HTML)."""
+    items = [line.lstrip("-0123456789. ").strip() for line in markdown_lines.splitlines()]
+    items = [md_escape(item) for item in items if item]
+    return "\n".join(f"{i}. {item}" if numbered else f"- {item}" for i, item in enumerate(items, start=1))
 
 
 SEVERITIES = ["critical", "major", "minor"]
@@ -40,7 +57,10 @@ def run_id(record):
     except ValueError:
         date = date.replace("/", "-")
     group = record.header.get("group_id") or "batch"
-    return f"{group}_{date}".lower().replace(" ", "-")
+    # PDF text becomes a file and folder name: keep only safe characters, so it can't climb out of
+    # the output folder ("../"), hide itself (".x") or carry path separators.
+    rid = re.sub(r"[^a-z0-9_-]+", "-", f"{group}_{date}".lower()).strip("-_")[:60]
+    return rid or "batch"
 
 
 # ---------- report ----------
