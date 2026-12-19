@@ -9,6 +9,7 @@ import zipfile
 from html import escape
 from pathlib import Path
 
+import openpyxl
 import pandas as pd
 import pdfplumber
 import pytest
@@ -110,5 +111,5 @@ def test_verdict(findings):
 
 def test_verdict_in_reports(record, findings, kin):
     assert "Needs review" in build_html_report(record, findings, kin)
-    workbook = zipfile.ZipFile(io.BytesIO(build_excel(record, findings, kin)))
-    assert "Needs review" in workbook.read("xl/sharedStrings.xml").decode()
+    summary = openpyxl.load_workbook(io.BytesIO(build_excel(record, findings, kin)))["Summary"]
+    assert [c.value for c in summary[2]] == ["Verdict", "Needs review"]
