@@ -1,0 +1,29 @@
+# FermentIQ rules
+
+FermentIQ is a Streamlit app (`app.py`) plus a pure-Python package (`fermentiq/`) that reviews
+bioreactor batch records like a QA reviewer and works out growth kinetics.
+
+## Data and safety
+- Python computes; models never do. Every number in a finding or report comes from Python code
+  (checks.py, kinetics.py). An AI model may only extract text into the BatchRecord schema or
+  explain findings that Python already produced.
+- Privacy promise: uploads are analyzed in memory for the visitor's session only. Nothing from an
+  uploaded file is written to disk, logged, cached across sessions, or sent anywhere unless a
+  signed-in user opts in. Never weaken this without Hommi's explicit OK.
+- Never log file contents, parsed values, file names or findings. Errors shown to visitors stay generic
+  (showErrorDetails = "none").
+- Escape every value that comes from a PDF before it goes into HTML (html.escape). The full report is
+  shown with st.iframe, which runs JavaScript with same-origin access, so unescaped text is an XSS hole.
+- Real lab data lives only in data/private/ and tests/private/, which are git-ignored. Never commit them.
+  Public tests use samples/sample_batch_record.pdf only.
+- Secrets (API keys, database URLs) go in .streamlit/secrets.toml locally and Streamlit Cloud secrets
+  in production. Never in code or git.
+
+## How to work
+- Python 3.12 or newer (numpy and scipy pins need it): `python3.12 -m venv .venv`,
+  `pip install -r requirements-dev.txt`.
+- Run `python -m pytest` before every commit. Add a test for every new rule or finding.
+- For any UI change, run `streamlit run app.py`, click "Try the sample record" and check it in a browser.
+- One feature per branch and per pull request. Never push to `main` directly.
+- Show a plan before any multi-file change, and explain changes in plain words.
+- Ask before installing a new package, adding a service or account, or sending data to an outside API.
