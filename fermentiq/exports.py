@@ -246,6 +246,10 @@ def build_excel(record, findings, kin):
             sheet.freeze_panes = "A2"
             for cell in sheet[1]:
                 cell.font = Font(bold=True)
+            for row in sheet.iter_rows():  # text from a PDF like "=HYPERLINK(...)" must stay text, never a formula
+                for cell in row:
+                    if cell.data_type == "f":
+                        cell.data_type = "s"
             for column in sheet.columns:  # rough auto-width, capped so long text stays readable
                 longest = max(len(str(c.value)) if c.value is not None else 0 for c in column)
                 sheet.column_dimensions[column[0].column_letter].width = min(max(10, longest + 2), 60)
