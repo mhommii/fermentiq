@@ -71,3 +71,16 @@ def test_production_config_keeps_browser_protections_on():
     assert config["server"]["enableXsrfProtection"] is True
     assert config["server"]["enableCORS"] is True
     assert config["client"]["showErrorDetails"] == "none"
+
+
+def test_parallel_parses_are_capped(monkeypatch):
+    import threading
+    import fermentiq.safe_parse as sp
+    monkeypatch.setattr(sp, "_slots", threading.BoundedSemaphore(1))
+    sp._slots.acquire()  # someone else is parsing
+    try:
+        with pytest.raises(UploadRejected, match="busy"):
+            run_in_child(time.sleep, 0, timeout_s=5, queue_wait_s=0.2)
+    finally:
+        sp._slots.release()
+    assert run_in_child(abs, -3, timeout_s=20) == 3  # the slot is free again
