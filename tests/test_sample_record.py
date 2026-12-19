@@ -9,6 +9,8 @@ import zipfile
 from html import escape
 from pathlib import Path
 
+import openpyxl
+import pandas as pd
 import pdfplumber
 import pytest
 
@@ -17,6 +19,7 @@ from fermentiq.exports import build_chart_zip, build_excel, build_pdf
 from fermentiq.html_report import build_html_report
 from fermentiq.kinetics import analyze
 from fermentiq.parse_record import parse_record
+from fermentiq.report import verdict
 from fermentiq.settings import AnalysisSettings
 from fermentiq.style import THEMES
 
@@ -95,3 +98,18 @@ def test_reports_in_every_theme(record, findings, kin, theme):
 def test_excel(record, findings, kin):
     workbook = zipfile.ZipFile(io.BytesIO(build_excel(record, findings, kin)))
     assert "xl/workbook.xml" in workbook.namelist()
+
+
+def test_verdict(findings):
+    key, label, _, reason = verdict(findings)
+    assert (key, label) == ("needs_review", "Needs review")
+    assert reason.startswith("4 critical, 10 major and 12 minor findings.")
+    minor_only = pd.DataFrame({"severity": ["minor", "minor"]})
+    assert verdict(minor_only)[0] == "pass_with_comments"
+    assert verdict(pd.DataFrame({"severity": []}))[:2] == ("pass", "Pass")
+
+
+def test_verdict_in_reports(record, findings, kin):
+    assert "Needs review" in build_html_report(record, findings, kin)
+    summary = openpyxl.load_workbook(io.BytesIO(build_excel(record, findings, kin)))["Summary"]
+    assert [c.value for c in summary[2]] == ["Verdict", "Needs review"]

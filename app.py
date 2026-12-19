@@ -20,7 +20,7 @@ from fermentiq.exports import build_chart_zip, build_excel, build_pdf
 from fermentiq.html_report import ISSUE_NAMES, SEVERITY_LABELS, build_html_report, run_title, sample_label
 from fermentiq.kinetics import analyze
 from fermentiq.parse_record import parse_record
-from fermentiq.report import interpretation, questions_for_review, run_id
+from fermentiq.report import interpretation, questions_for_review, run_id, verdict
 from fermentiq.settings import GRAM_TYPES, AnalysisSettings
 from fermentiq.style import DEFAULT_THEME, THEMES
 
@@ -191,6 +191,12 @@ def show_report(name, result):
         ["Summary", "Findings", "Growth kinetics", "Process & instruments", "Full report"])
 
     with summary:
+        verdict_key, verdict_label, _, verdict_reason = verdict(findings)
+        banner = {"needs_review": (st.error, ":material/error:"),
+                  "pass_with_comments": (st.warning, ":material/rate_review:"),
+                  "pass": (st.success, ":material/check_circle:")}
+        show, icon = banner[verdict_key]
+        show(f"**{verdict_label}**  \n{verdict_reason}", icon=icon)
         counts = findings["severity"].value_counts()
         c = st.columns(4)
         c[0].metric("Max specific growth rate", f"{mu['mu_max_per_h']:.2f} h⁻¹", border=True,

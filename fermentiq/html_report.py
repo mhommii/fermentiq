@@ -12,7 +12,7 @@ import pandas as pd
 
 from . import about
 from .charts import plot_growth, plot_ln_od, plot_pellet, plot_ph, render_png
-from .report import interpretation, questions_for_review, run_id
+from .report import interpretation, questions_for_review, run_id, verdict
 from .style import get_theme
 
 ISSUE_NAMES = {
@@ -88,6 +88,9 @@ a {{ color: var(--accent); }}
 .meta {{ color: var(--ink-2); margin: 0; }}
 .meta-small {{ color: var(--muted); font-size: 12px; margin-top: 8px; display: flex;
   justify-content: space-between; flex-wrap: wrap; gap: 8px; }}
+.verdict {{ display: flex; align-items: center; gap: 12px; border-left: 6px solid var(--verdict); }}
+.verdict .label {{ font-size: 18px; font-weight: 600; }}
+.verdict .why {{ color: var(--ink-2); }}
 .cards {{ display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }}
 .card {{ border: 1px solid var(--border); border-radius: 8px; padding: 14px 16px; }}
 .card .label {{ color: var(--ink-2); font-size: 12px; }}
@@ -213,6 +216,8 @@ def build_html_report(record, findings, kin, theme=None):
         f"<li><span class='dot' style='background:{t.status[key]}'></span><b>{counts.get(key, 0)}</b>{label}</li>"
         for key, label in SEVERITY_LABELS.items())
     excluded = ", ".join(f"S{s}" for s in fit["excluded_samples"])
+    _, verdict_label, verdict_color, verdict_reason = verdict(findings)
+    verdict_color = t.status[verdict_color] if verdict_color else t.accent
 
     return f"""<!doctype html>
 <html lang="en">
@@ -231,6 +236,11 @@ def build_html_report(record, findings, kin, theme=None):
   <div class="meta-small"><span>Source: {escape(Path(record.source).name)}</span>
     <span>Generated {datetime.now():%d %b %Y, %H:%M} · {escape(t.label)} theme</span></div>
 </header>
+
+<section class="verdict" style="--verdict:{verdict_color}">
+  <span class="dot" style="background:{verdict_color}; width:14px; height:14px"></span>
+  <div><div class="label">{escape(verdict_label)}</div><div class="why">{escape(verdict_reason)}</div></div>
+</section>
 
 <section>
   <div class="cards">

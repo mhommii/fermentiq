@@ -14,7 +14,7 @@ from openpyxl.styles import Font
 from . import about
 from .charts import ALL_CHARTS, render_png
 from .html_report import ISSUE_NAMES, SEVERITY_LABELS, run_title, sample_label
-from .report import interpretation, questions_for_review
+from .report import interpretation, questions_for_review, verdict
 from .style import get_theme
 
 FONT_DIR = Path(matplotlib.get_data_path()) / "fonts" / "ttf"  # DejaVu Sans ships with matplotlib (has μ, ⁻¹, →)
@@ -97,6 +97,19 @@ def build_pdf(record, findings, kin, theme=None):
     pdf.cell(0, 5, f"Source: {Path(record.source).name} · Generated {datetime.now():%d %b %Y, %H:%M} · "
                    f"{t.label} theme", new_x="LMARGIN", new_y="NEXT")
     pdf.ln(3)
+
+    # verdict banner: a color bar beside the overall call and its reason
+    _, verdict_label, verdict_color, verdict_reason = verdict(findings)
+    top = pdf.get_y()
+    pdf.set_fill_color(*_rgb(t.status[verdict_color] if verdict_color else t.accent))
+    pdf.rect(14, top, 2.5, 12, "F")
+    pdf.set_xy(19, top + 0.5)
+    pdf.font(13, bold=True)
+    pdf.cell(0, 6, verdict_label, new_x="LMARGIN", new_y="NEXT")
+    pdf.set_x(19)
+    pdf.font(8.5, color=t.ink_secondary)
+    pdf.cell(0, 5, verdict_reason, new_x="LMARGIN", new_y="NEXT")
+    pdf.set_y(top + 15)
 
     # summary cards
     counts = findings["severity"].value_counts()
@@ -192,6 +205,7 @@ def build_excel(record, findings, kin):
     organism, equipment, group, run_date = run_title(record, kin)
     counts = findings["severity"].value_counts()
     summary = pd.DataFrame([
+        ("Verdict", verdict(findings)[1]),
         ("Source file", Path(record.source).name), ("Organism", organism), ("Equipment", equipment),
         ("Group", group), ("Run date", run_date), ("Samples", len(df)),
         ("Run length (min)", round(df["t_min"].max())),

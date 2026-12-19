@@ -5,6 +5,32 @@ from datetime import datetime
 
 SEVERITIES = ["critical", "major", "minor"]
 
+# Overall verdict shown at the top of every report: label and the severity whose color it uses.
+VERDICTS = {
+    "needs_review": ("Needs review", "critical"),
+    "pass_with_comments": ("Pass with comments", "major"),
+    "pass": ("Pass", None),
+}
+
+
+def verdict(findings):
+    """One overall call for the record, like a QA reviewer's sign-off.
+
+    Any critical finding -> Needs review; only major or minor findings -> Pass with comments;
+    no findings -> Pass. Returns (key, label, color severity or None, one-sentence reason).
+    """
+    counts = findings["severity"].value_counts()
+    n = {k: int(counts.get(k, 0)) for k in SEVERITIES}
+    summary = f"{n['critical']} critical, {n['major']} major and {n['minor']} minor findings."
+    if n["critical"]:
+        key, reason = "needs_review", "Resolve the critical findings before this record is accepted."
+    elif n["major"] or n["minor"]:
+        key, reason = "pass_with_comments", "No critical findings; correct the listed entries in the record."
+    else:
+        key, summary, reason = "pass", "No findings.", "Every check passed."
+    label, color = VERDICTS[key]
+    return key, label, color, f"{summary} {reason}"
+
 
 def run_id(record):
     """e.g. 'group-a_2026-01-15' (group + run date), used for file and folder names."""
