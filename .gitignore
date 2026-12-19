@@ -20,5 +20,3 @@ Thumbs.db
 # Tests that contain real lab values
 tests/private/
 
-# Local usage counter
-data/usage.json

@@ -1,0 +1,88 @@
+"""The one front door for untrusted uploads: check the file, then parse it in a separate process.
+
+Why a separate process: a malicious or huge PDF can make the PDF library spin for minutes. Running the
+parser in a child process lets the app stop it after a time limit, so one bad file can't freeze the app
+for every visitor. The file's bytes go to the child through an in-memory pipe, never to disk, and
+nothing about the file is logged.
+"""
+
+import io
+import multiprocessing as mp
+import resource
+
+import pdfplumber
+
+from .parse_record import RecordError, parse_record
+
+MAX_PAGES = 30  # the typed batch record is about 10 pages
+TIMEOUT_S = 20  # the sample parses in about 1.5 s
+MEMORY_LIMIT_BYTES = 1024 ** 3  # 1 GB for the child, so a "PDF bomb" can't use up the server's memory
+PDF_SIGNATURE = b"%PDF-"
+
+NOT_A_PDF = "This file isn't a PDF. Upload the typed batch record saved as a PDF"
+UNREADABLE = "The file couldn't be read. Make sure it's the typed batch record PDF, not a scan or photo"
+
+
+class UploadRejected(ValueError):
+    """A plain-language reason, safe to show to the visitor."""
+
+
+def check_pdf_bytes(data):
+    """A real PDF starts with %PDF- (readers allow some junk before it, so look in the first 1 KB)."""
+    if PDF_SIGNATURE not in data[:1024]:
+        raise UploadRejected(NOT_A_PDF)
+
+
+def _parse_in_child(payload):
+    data, name, max_pages = payload
+    with pdfplumber.open(io.BytesIO(data)) as pdf:
+        pages = len(pdf.pages)
+    if pages > max_pages:
+        raise UploadRejected(f"The file has {pages} pages; the limit is {max_pages}. "
+                         "Upload only the batch record")
+    return parse_record(io.BytesIO(data), source_name=name)
+
+
+def _child_main(conn, worker, payload, memory_limit):
+    try:
+        resource.setrlimit(resource.RLIMIT_AS, (memory_limit, memory_limit))  # MemoryError past this
+        conn.send(("ok", worker(payload)))
+    except (UploadRejected, RecordError) as error:  # only FermentIQ's own plain-language messages
+        conn.send(("rejected", str(error)))
+    except BaseException:  # anything else (library errors can quote file bytes) stays generic
+        conn.send(("failed", None))
+    finally:
+        conn.close()
+
+
+def run_in_child(worker, payload, timeout_s, memory_limit=MEMORY_LIMIT_BYTES):
+    """Run worker(payload) in a fresh process; stop it after timeout_s seconds or at memory_limit bytes."""
+    ctx = mp.get_context("spawn")  # a clean interpreter: safe next to Streamlit's threads
+    parent_conn, child_conn = ctx.Pipe(duplex=False)
+    child = ctx.Process(target=_child_main, args=(child_conn, worker, payload, memory_limit), daemon=True)
+    child.start()
+    child_conn.close()  # the parent only reads; this makes recv() see EOF if the child dies
+    try:
+        if not parent_conn.poll(timeout_s):
+            raise UploadRejected(f"The file took too long to read (limit {timeout_s} s). "
+                                 "Upload only the typed batch record")
+        try:
+            status, value = parent_conn.recv()
+        except EOFError:  # the child crashed (for example out of memory) before answering
+            raise UploadRejected(UNREADABLE) from None
+    finally:
+        parent_conn.close()
+        if child.is_alive():
+            child.kill()
+        child.join()
+    if status == "rejected":
+        raise UploadRejected(value)
+    if status == "failed":
+        raise UploadRejected(UNREADABLE)
+    return value
+
+
+def parse_upload(data, name, max_pages=MAX_PAGES, timeout_s=TIMEOUT_S):
+    """Check and parse an uploaded file held in memory. Raises UploadRejected with a visitor-safe reason."""
+    check_pdf_bytes(data)
+    return run_in_child(_parse_in_child, (data, name, max_pages), timeout_s)

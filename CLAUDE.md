@@ -10,6 +10,8 @@ bioreactor batch records like a QA reviewer and works out growth kinetics.
 - Privacy promise: uploads are analyzed in memory for the visitor's session only. Nothing from an
   uploaded file is written to disk, logged, cached across sessions, or sent anywhere unless a
   signed-in user opts in. Never weaken this without Hommi's explicit OK.
+- Every uploaded file goes through `fermentiq.safe_parse.parse_upload` (real-PDF check, page limit,
+  parse in a separate process with a time limit). Never call `parse_record` on an upload directly.
 - Never log file contents, parsed values, file names or findings. Errors shown to visitors stay generic
   (showErrorDetails = "none").
 - Escape every value that comes from a PDF before it goes into HTML (html.escape). The full report is

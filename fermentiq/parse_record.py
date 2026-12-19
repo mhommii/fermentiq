@@ -50,6 +50,10 @@ YELLOW = (1.0, 1.0, 0.0)
 INITIALS_ONLY = re.compile(r"^[A-Z.\s,]*/[A-Z.\s,]*$")  # e.g. "AB/CD", "/EF GH", "/"
 
 
+class RecordError(ValueError):
+    """FermentIQ's own plain-language reason a file isn't a readable batch record (safe to show visitors)."""
+
+
 @dataclass
 class BatchRecord:
     source: str
@@ -246,7 +250,7 @@ def parse_record(pdf_path, source_name=None):
     missing = [name for name, rows in (("process", process_rows), ("pellet", pellet_rows), ("OD600", od_rows))
                if not rows]
     if missing:
-        raise ValueError(f"doesn't look like a BioFlo 120 batch record: no {', '.join(missing)} table found")
+        raise RecordError(f"doesn't look like a BioFlo 120 batch record: no {', '.join(missing)} table found")
 
     return BatchRecord(
         source=source_name or str(pdf_path),
