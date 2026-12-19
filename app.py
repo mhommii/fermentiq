@@ -140,9 +140,14 @@ with st.sidebar:
 
 def welcome():
     st.title("FermentIQ")
-    st.markdown(f"#### {about.TAGLINE}")
+    st.markdown("#### Find the errors in a batch record before your reviewer does.")
     st.markdown("Upload a BioFlo 120 batch record and get an automated QA-style review in seconds: every "
                 "calculation re-checked, documentation gaps flagged, and the growth kinetics worked out.")
+    if SAMPLE_PDF.exists():
+        if st.button("Try the sample record", icon=":material/play_arrow:", type="primary"):
+            state.use_sample = True
+            st.rerun()
+        st.caption("A real bioreactor run with every identity removed. No upload needed.")
 
     st.subheader("How to use it")
     c1, c2, c3 = st.columns(3)
@@ -150,10 +155,6 @@ def welcome():
     c2.markdown("**2. Review**  \nCheck the summary, findings and growth charts in the tabs.")
     c3.markdown("**3. Download**  \nPick a theme and download the report as PDF or HTML, the data as "
                 "Excel, or the charts as images.")
-    if SAMPLE_PDF.exists():
-        if st.button("Try the sample record", icon=":material/play_arrow:", type="primary"):
-            state.use_sample = True
-            st.rerun()
 
     st.subheader("What it checks")
     c1, c2 = st.columns(2)
