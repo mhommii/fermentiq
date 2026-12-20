@@ -17,7 +17,8 @@ from .parse_record import RecordError, parse_record
 
 MAX_PAGES = 30  # the typed batch record is about 10 pages
 TIMEOUT_S = 20  # the sample parses in about 1.5 s
-MEMORY_LIMIT_BYTES = 1024 ** 3  # 1 GB for the child, so a "PDF bomb" can't use up the server's memory
+MEMORY_LIMIT_BYTES = 1024 ** 3  # the child may grow 1 GB past its start-up size, so a "PDF bomb" can't
+                                # use up the server's memory (start-up size differs between machines)
 MAX_PARALLEL = 2  # at most this many PDFs are read at once, across all visitors (each child may use 1 GB)
 QUEUE_WAIT_S = 30  # how long a visitor waits for a free slot before being asked to try again
 _slots = threading.BoundedSemaphore(MAX_PARALLEL)  # Streamlit runs every session in one process
@@ -47,16 +48,38 @@ def _parse_in_child(payload):
     return parse_record(io.BytesIO(data), source_name=name)
 
 
+def _address_space_now():
+    """This process's virtual memory size in bytes (0 if the system doesn't say)."""
+    try:
+        with open("/proc/self/status") as status:
+            for line in status:
+                if line.startswith("VmSize:"):
+                    return int(line.split()[1]) * 1024
+    except OSError:
+        pass
+    return 0
+
+
 def _child_main(conn, worker, payload, memory_limit):
     try:
-        resource.setrlimit(resource.RLIMIT_AS, (memory_limit, memory_limit))  # MemoryError past this
+        # numpy and friends reserve address space per CPU core at import, so the start-up size depends on
+        # the machine: cap the growth on top of it, not the absolute size. MemoryError past this.
+        cap = _address_space_now() + memory_limit
+        resource.setrlimit(resource.RLIMIT_AS, (cap, cap))
         conn.send(("ok", worker(payload)))
     except (UploadRejected, RecordError) as error:  # only FermentIQ's own plain-language messages
         conn.send(("rejected", str(error)))
-    except BaseException:  # anything else (library errors can quote file bytes) stays generic
-        conn.send(("failed", None))
+    except MemoryError:
+        conn.send(("failed", "memory"))
+    except BaseException as error:  # library errors can quote file bytes: send only the error's type name
+        conn.send(("failed", type(error).__name__))
     finally:
         conn.close()
+
+
+def _unreadable(code):
+    """The generic message plus a short code (an error type, never file content) to tell failures apart."""
+    return UploadRejected(f"{UNREADABLE} (code {code})")
 
 
 def run_in_child(worker, payload, timeout_s, memory_limit=MEMORY_LIMIT_BYTES, queue_wait_s=QUEUE_WAIT_S):
@@ -76,7 +99,12 @@ def _run(worker, payload, timeout_s, memory_limit):
     ctx = mp.get_context("spawn")  # a clean interpreter: safe next to Streamlit's threads
     parent_conn, child_conn = ctx.Pipe(duplex=False)
     child = ctx.Process(target=_child_main, args=(child_conn, worker, payload, memory_limit), daemon=True)
-    child.start()
+    try:
+        child.start()
+    except Exception as error:  # the server couldn't start a process at all
+        parent_conn.close()
+        child_conn.close()
+        raise _unreadable(f"start-{type(error).__name__}") from None
     child_conn.close()  # the parent only reads; this makes recv() see EOF if the child dies
     try:
         if not parent_conn.poll(timeout_s):
@@ -84,8 +112,8 @@ def _run(worker, payload, timeout_s, memory_limit):
                                  "Upload only the typed batch record")
         try:
             status, value = parent_conn.recv()
-        except EOFError:  # the child crashed (for example out of memory) before answering
-            raise UploadRejected(UNREADABLE) from None
+        except EOFError:  # the child died (for example killed for memory) before answering
+            raise _unreadable(f"crash-{child.exitcode}" if child.exitcode is not None else "crash") from None
     finally:
         parent_conn.close()
         if child.is_alive():
@@ -94,7 +122,7 @@ def _run(worker, payload, timeout_s, memory_limit):
     if status == "rejected":
         raise UploadRejected(value)
     if status == "failed":
-        raise UploadRejected(UNREADABLE)
+        raise _unreadable(value)
     return value
 
 

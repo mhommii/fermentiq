@@ -50,13 +50,19 @@ def test_library_errors_stay_generic():
     # a library ValueError can quote bytes from the file; visitors must only see the generic message
     with pytest.raises(UploadRejected) as error:
         run_in_child(int, "secret-bytes-from-the-file", timeout_s=20)
-    assert str(error.value) == UNREADABLE
+    assert str(error.value) == f"{UNREADABLE} (code ValueError)"  # the type name only, never the text
 
 
 def test_memory_hungry_parse_is_stopped():
     with pytest.raises(UploadRejected) as error:
-        run_in_child(bytearray, 2 * 1024 ** 3, timeout_s=20)  # 2 GB, over the 1 GB limit
-    assert str(error.value) == UNREADABLE
+        run_in_child(bytearray, 2 * 1024 ** 3, timeout_s=20)  # 2 GB, over the 1 GB of growth allowed
+    assert str(error.value) == f"{UNREADABLE} (code memory)"
+
+
+def test_memory_cap_is_on_top_of_start_up_size():
+    # a machine where numpy reserves lots of address space at start-up must still parse normal files:
+    # 300 MB (plus its copy for sending back) fits in the 1 GB of growth however big the child already is
+    assert len(run_in_child(bytearray, 300 * 1024 ** 2, timeout_s=20)) == 300 * 1024 ** 2
 
 
 def test_slow_parse_is_stopped():
