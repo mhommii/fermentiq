@@ -17,9 +17,11 @@ from fermentiq import about
 from fermentiq.charts import ALL_CHARTS, render_png
 from fermentiq.checks import run_checks
 from fermentiq.exports import build_chart_zip, build_excel, build_pdf
+from fermentiq.guidance import how_to_fix
 from fermentiq.html_report import ISSUE_NAMES, SEVERITY_LABELS, build_html_report, run_title, sample_label
 from fermentiq.kinetics import analyze
-from fermentiq.report import interpretation, md_escape, md_list, questions_for_review, run_id, verdict
+from fermentiq.report import (interpretation, md_escape, md_list, questions_for_review, run_id, sort_by_sample,
+                              verdict)
 from fermentiq.safe_parse import parse_upload
 from fermentiq.settings import GRAM_TYPES, AnalysisSettings
 from fermentiq.style import DEFAULT_THEME, THEMES
@@ -34,6 +36,24 @@ st.set_page_config(page_title="FermentIQ", page_icon=":material/science:", layou
 state = st.session_state
 state.setdefault("analyses", {})  # (file key, settings) -> analysis, for this browser session only
 state.setdefault("records", {})  # file key -> parsed record, so changing a setting doesn't re-read the PDF
+
+
+SEVERITY_ICONS = {"critical": ":material/error:", "major": ":material/warning:", "minor": ":material/info:"}
+
+
+def finding_card(row, show_severity):
+    """One finding as a small card: what, where, recorded vs expected, why it matters, how to fix.
+
+    Text from the PDF (recorded and expected values, messages that quote them) goes through md_escape.
+    """
+    with st.container(border=True):
+        parts = [ISSUE_NAMES.get(row["check"], row["check"]), sample_label(row["sample"]), f"page {row['page']}"]
+        if show_severity:
+            parts.insert(0, SEVERITY_LABELS[row["severity"]])
+        st.markdown(f"{SEVERITY_ICONS[row['severity']]} **{md_escape(' · '.join(parts))}**")
+        st.markdown(f"Recorded **{md_escape(row['recorded'])}** → expected **{md_escape(row['expected'])}**  \n"
+                    f"{md_escape(row['message'])}")
+        st.markdown(f":material/build: **How to fix:** {md_escape(how_to_fix(row['check']))}")
 
 
 # ---------- analysis (in memory) ----------
@@ -212,19 +232,34 @@ def show_report(name, result):
             st.markdown(md_list(questions_for_review(findings, df), numbered=True))
 
     with findings_tab:
-        chosen = st.pills("Severity", list(SEVERITY_LABELS), selection_mode="multi",
-                          default=["critical", "major"], format_func=lambda k: SEVERITY_LABELS[k])
+        left, right = st.columns([3, 2])
+        chosen = left.pills("Severity", list(SEVERITY_LABELS), selection_mode="multi",
+                            default=["critical", "major"], format_func=lambda k: SEVERITY_LABELS[k])
+        group_by = right.pills("Group by", ["Severity", "Sample"], default="Severity",
+                               help="Sample puts every finding for one sample together, so you can "
+                                    "correct the record page by page.") or "Severity"
         shown = findings[findings["severity"].isin(chosen or [])]
-        table = pd.DataFrame({
-            "Severity": shown["severity"].astype(str).str.capitalize(),
-            "Sample": shown["sample"].map(sample_label),
-            "Issue": shown["check"].map(lambda c: ISSUE_NAMES.get(c, c)),
-            "Recorded": shown["recorded"].astype(str), "Expected": shown["expected"].astype(str),
-            "Why it matters": shown["message"],
-        })
-        st.caption(f"{len(shown)} of {len(findings)} findings shown")
-        st.dataframe(table, hide_index=True, width="stretch",
-                     column_config={"Why it matters": st.column_config.TextColumn(width="large")})
+        if group_by == "Sample":
+            shown = sort_by_sample(shown, sample_label)
+        compact = st.toggle("Compact table", help="One row per finding, for scanning or copying.")
+        st.caption(f"{len(shown)} of {len(findings)} findings shown. Page numbers are pages of the uploaded PDF.")
+        if compact:
+            st.dataframe(pd.DataFrame({
+                "Severity": shown["severity"].astype(str).str.capitalize(),
+                "Sample": shown["sample"].map(sample_label), "Page": shown["page"],
+                "Issue": shown["check"].map(lambda c: ISSUE_NAMES.get(c, c)),
+                "Recorded": shown["recorded"].astype(str), "Expected": shown["expected"].astype(str),
+                "Why it matters": shown["message"], "How to fix": shown["check"].map(how_to_fix),
+            }), hide_index=True, width="stretch")
+        else:
+            heading = None
+            for _, row in shown.iterrows():
+                group = (SEVERITY_LABELS[row["severity"]] if group_by == "Severity"
+                         else sample_label(row["sample"]))
+                if group != heading:
+                    heading = group
+                    st.markdown(f"**{md_escape(group)}**")
+                finding_card(row, show_severity=group_by == "Sample")
 
     with kinetics_tab:
         for chart in ("growth_curve", "specific_growth_rate"):

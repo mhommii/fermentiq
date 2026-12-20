@@ -15,6 +15,7 @@ from openpyxl.styles import Font
 
 from . import about
 from .charts import ALL_CHARTS, render_png
+from .guidance import how_to_fix
 from .html_report import ISSUE_NAMES, SEVERITY_LABELS, run_title, sample_label
 from .report import interpretation, questions_for_review, verdict
 from .style import get_theme
@@ -81,7 +82,7 @@ class _ReportPDF(FPDF):
         self.multi_cell(0, 4, text, new_x="LMARGIN", new_y="NEXT")
         self.ln(1)
 
-    def table_rows(self, headers, rows, widths, size=8):
+    def table_rows(self, headers, rows, widths, size=8, max_chars=None):
         self.font(size, color=self.t.ink_secondary)
         surface = _rgb(self.t.surface)
         self.set_fill_color(*surface)  # tables have no colored fill, whatever color was used last
@@ -92,7 +93,7 @@ class _ReportPDF(FPDF):
             for values in [headers] + rows:
                 row = table.row()
                 for value in values:
-                    row.cell(_short(value))
+                    row.cell(_short(value, max_chars or PDF_CELL_MAX))
         self.ln(2)
 
 
@@ -167,10 +168,12 @@ def build_pdf(record, findings, kin, theme=None):
         pdf.set_x(pdf.l_margin + 4.5)
         pdf.font(9.5, bold=True)
         pdf.cell(0, 5, f"{label} ({len(rows)})", new_x="LMARGIN", new_y="NEXT")
-        pdf.table_rows(["Sample", "Issue", "Recorded → Expected", "Why it matters"],
-                       [[sample_label(r["sample"]), ISSUE_NAMES.get(r["check"], r["check"]),
-                         f"{r['recorded']} → {r['expected']}", r["message"]] for _, r in rows.iterrows()],
-                       widths=(17, 35, 50, 80))
+        pdf.table_rows(["Sample", "Page", "Issue", "Recorded → Expected", "Why it matters and how to fix"],
+                       [[sample_label(r["sample"]), r["page"], ISSUE_NAMES.get(r["check"], r["check"]),
+                         _short(f"{r['recorded']} → {r['expected']}"),
+                         f"{_short(r['message'])}\nHow to fix: {how_to_fix(r['check'])}"]
+                        for _, r in rows.iterrows()],
+                       widths=(15, 11, 32, 42, 82), max_chars=PDF_CELL_MAX + 300)
 
     # 2 kinetics
     pdf.add_page()
@@ -238,8 +241,9 @@ def build_excel(record, findings, kin):
         "Severity": findings["severity"].astype(str).str.capitalize(),
         "Issue": findings["check"].map(lambda c: ISSUE_NAMES.get(c, c)),
         "Sample": findings["sample"].map(sample_label),
+        "Page": findings["page"],
         "Field": findings["field"], "Recorded": findings["recorded"], "Expected": findings["expected"],
-        "Why it matters": findings["message"],
+        "Why it matters": findings["message"], "How to fix": findings["check"].map(how_to_fix),
     })
     samples = df[["sample", "t_min", "time_point_min", "od600", "od_flag", "ph_probe", "ph_meter",
                   "pellet_recomputed_g", "wet_cells_g_per_L"]].rename(columns={

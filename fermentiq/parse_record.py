@@ -145,7 +145,7 @@ def parse_record(pdf_path, source_name=None):
     counters = {"process": 0, "od": 0}
     last_sample = {"process": None, "pellet": None, "od": None}
 
-    def add_signatures(table, sample, row, columns):
+    def add_signatures(table, sample, row, columns, page_no):
         for name, idx in columns.items():
             if idx >= len(row) or row[idx] is None:
                 continue
@@ -155,8 +155,10 @@ def parse_record(pdf_path, source_name=None):
             if existing:  # a signature row split across two pages: fill the blanks
                 existing["operator"] = existing["operator"] or operator
                 existing["verifier"] = existing["verifier"] or verifier
+                if page_no != existing["page"]:
+                    existing["page_2"] = page_no  # so a finding can point to both halves
             else:
-                signatures.append({"table": table, "sample": sample, "field": name,
+                signatures.append({"table": table, "sample": sample, "field": name, "page": page_no,
                                    "operator": operator, "verifier": verifier,
                                    "raw": clean(row[idx])})
 
@@ -193,7 +195,7 @@ def parse_record(pdf_path, source_name=None):
                         sig_cols = dict(cols)
                         if kind == "pellet":
                             sig_cols["gram_performed"] = cols["streak"] + 1
-                        add_signatures(kind, last_sample[kind], row, sig_cols)
+                        add_signatures(kind, last_sample[kind], row, sig_cols, page_no)
                     continue
 
                 if kind == "pellet":
@@ -201,7 +203,7 @@ def parse_record(pdf_path, source_name=None):
                     if not first.isdigit():
                         continue
                     sample = int(first)
-                    record = {"sample": sample}
+                    record = {"sample": sample, "page": page_no}
                     for name, idx in cols.items():
                         record[f"raw_{name}"] = clean(row[idx])
                     record["raw_gram_performed"] = clean(row[cols["streak"] + 1])
@@ -218,7 +220,7 @@ def parse_record(pdf_path, source_name=None):
                     continue
                 counters[kind] += 1
                 sample = counters[kind]
-                record = {"sample": sample}
+                record = {"sample": sample, "page": page_no}
 
                 if kind == "process":
                     for name, idx in cols.items():

@@ -26,10 +26,16 @@ class Finding:
     recorded: str
     expected: str
     message: str
+    page: str = ""  # where to look in the PDF, e.g. "4" or "4–6"; filled in by run_checks
 
 
 def used(df):
     return df[df["used"]] if len(df) else df
+
+
+def row_pages(rows):
+    """Every page the given rows are written on (a signature split across pages has a second one)."""
+    return [p for col in ("page", "page_2") if col in rows for p in rows[col] if pd.notna(p)]
 
 
 # ---------- calculations ----------
@@ -127,11 +133,12 @@ def check_times(record, cfg):
                 f"{row['time_point_min_od']:.0f} min on OD page",
                 f"{row['time_point_min_process']:.0f} min on process page (clock: {elapsed:.0f} min)",
                 "The same sample has different time points on different pages."))
-    no_unit = [str(r["sample"]) for t in (proc, used(record.od)) for _, r in t.iterrows()
-               if "min" not in r["raw_time_point"]]
+    no_unit = [r for t in (proc, used(record.od)) for _, r in t.iterrows() if "min" not in r["raw_time_point"]]
     if no_unit:
-        findings.append(Finding("time_units", "minor", ", ".join(sorted(set(no_unit), key=int)), "time_point",
-                                "number without unit", "e.g. 'T = 332 min'", "Time point written without units."))
+        samples = sorted({str(r["sample"]) for r in no_unit}, key=int)
+        findings.append(Finding("time_units", "minor", ", ".join(samples), "time_point",
+                                "number without unit", "e.g. 'T = 332 min'", "Time point written without units.",
+                                page=page_span(row_pages(pd.DataFrame(no_unit)))))
     return findings
 
 
@@ -242,12 +249,14 @@ def check_signatures(record, cfg):
         for person in (row["operator"], row["verifier"]):
             for token in re.split(r"[,\s]+", person.replace(".", "")):
                 if token and normalize_initials(token) not in members:
-                    unknown.setdefault(token, set()).add(row["sample"])
-    for token, samples in sorted(unknown.items()):
+                    unknown.setdefault(token, []).append(row)
+    for token, rows in sorted(unknown.items()):
+        samples = sorted({r["sample"] for r in rows})
         findings.append(Finding(
-            "initials_unknown", "minor", ", ".join(map(str, sorted(samples))), "initials", token,
+            "initials_unknown", "minor", ", ".join(map(str, samples)), "initials", token,
             "a name on the group member list",
-            f"Initials '{token}' are not on the GROUP MEMBERS list. Add them, or correct a typo."))
+            f"Initials '{token}' are not on the GROUP MEMBERS list. Add them, or correct a typo.",
+            page=page_span(row_pages(pd.DataFrame(rows)))))
     return findings
 
 
@@ -274,12 +283,12 @@ def check_unused_rows(record, cfg):
 
 def check_formats(record, cfg):
     findings = []
-    dates = pd.concat([used(record.process)[["sample", "raw_date"]], used(record.od)[["sample", "raw_date"]]])
+    dates = pd.concat([used(record.process), used(record.od)])
     bad = dates[~dates["raw_date"].str.match(r"^\d{2}/\d{2}/\d{2}$")]
     if len(bad):
         findings.append(Finding("date_format", "minor", ", ".join(map(str, sorted(set(bad["sample"])))),
                                 "date", ", ".join(sorted(set(bad["raw_date"]))), "DD/MM/YY",
-                                "Date not written in the form's DD/MM/YY format."))
+                                "Date not written in the form's DD/MM/YY format.", page=page_span(row_pages(bad))))
 
     p = used(record.pellets)
     with_units = p[p["raw_tube_g"].str.contains(r"[a-zA-Z]", regex=True)]
@@ -309,10 +318,73 @@ ALL_CHECKS = [
 ]
 
 
+# ---------- page numbers ----------
+
+# Which table(s) of the form each check looks at, so a finding can point to its page.
+CHECK_TABLES = {
+    "pellet_calc": ("pellet",), "pellet_negative": ("pellet",), "copied_value": ("pellet",),
+    "pellet_vs_od": ("pellet",), "gram_inconsistent": ("pellet",), "gram_selection_missing": ("pellet",),
+    "highlight_selection": ("pellet",), "inconsistent_terms": ("pellet",), "units_in_value": ("pellet",),
+    "od_not_diluted": ("od",), "od_near_saturation": ("od",), "od_corrected_calc": ("od",),
+    "od_corrected_missing": ("od",), "od_corrected_na": ("od",), "od_replicate_missing": ("od",),
+    "blank_cells": ("od",),
+    "time_vs_clock": ("process",), "ph_offset": ("process",), "temp_deviation": ("process",),
+    "setpoint_change": ("process",),
+    "time_cross_page": ("process", "od"), "time_units": ("process", "od"), "date_format": ("process", "od"),
+    "initials_missing": ("signatures",), "self_verified": ("signatures",), "initials_unknown": ("signatures",),
+    "serial_blank": ("header",), "unused_rows": (),  # unused_rows names its table in the field
+}
+
+
+def page_span(pages):
+    """[4, 5, 6, 9] -> '4–6, 9' (an en dash for runs of pages)."""
+    pages = sorted({int(p) for p in pages if pd.notna(p)})
+    parts, start = [], None
+    for i, page in enumerate(pages):
+        if start is None:
+            start = page
+        if i + 1 == len(pages) or pages[i + 1] != page + 1:
+            parts.append(str(start) if start == page else f"{start}–{page}")
+            start = None
+    return ", ".join(parts)
+
+
+def finding_page(record, finding):
+    """The page(s) of the PDF where a finding's entries are written."""
+    if finding.check == "serial_blank":
+        return "1"  # the header is on the first page
+    tables = {"process": record.process, "pellet": record.pellets, "od": record.od}
+    names = CHECK_TABLES.get(finding.check, ())
+    if finding.check == "unused_rows":
+        names = (finding.field.split()[0],)  # "pellet table" -> pellet
+    sample = str(finding.sample)
+    samples = None if sample in ("all", "-") else {s.strip() for s in sample.split(",")}
+    pages = []
+    for name in names:
+        if name == "signatures":
+            rows = record.signatures
+            if not {"table", "field", "sample"} <= set(rows.columns):  # no signatures were read
+                continue
+            if "." in finding.field:  # "process.gas_slpm": one signature cell
+                table, field = finding.field.split(".", 1)
+                rows = rows[(rows["table"] == table) & (rows["field"] == field)]
+        else:
+            rows = tables[name]
+            if finding.check != "unused_rows":
+                rows = used(rows)
+        if len(rows) and "sample" in rows:
+            if samples is not None:
+                rows = rows[rows["sample"].astype(str).isin(samples)]
+            pages += row_pages(rows)
+    return page_span(pages)
+
+
 def run_checks(record, cfg=None):
     """Run every check and return the findings as a DataFrame, most severe first."""
     cfg = cfg or AnalysisSettings()
     findings = [f for check in ALL_CHECKS for f in check(record, cfg)]
+    for finding in findings:
+        finding.page = finding.page or finding_page(record, finding)  # a check may already know the page
     df = pd.DataFrame([f.__dict__ for f in findings])
     if len(df):
         df["severity"] = pd.Categorical(df["severity"], SEVERITY_ORDER, ordered=True)

@@ -13,6 +13,21 @@ def md_escape(text):
     return _MD_SPECIAL.sub(r"\\\1", " ".join(str(text).split()))
 
 
+def sample_sort_key(sample):
+    """Sort key for grouping findings by sample: '3' or '3, 4' -> 3; run-wide findings ('all', '-') go last."""
+    head = str(sample).split(",")[0].strip()
+    return int(head) if head.isdigit() else 10_000
+
+
+def sort_by_sample(findings, label):
+    """Findings in sample order (run-wide last), each sample's findings together, most severe first.
+
+    The full label is the second key so "3" and "3, 4" (same first sample) never interleave.
+    """
+    return (findings.assign(_order=findings["sample"].map(sample_sort_key), _label=findings["sample"].map(label))
+            .sort_values(["_order", "_label", "severity"], kind="stable").drop(columns=["_order", "_label"]))
+
+
 def md_list(markdown_lines, numbered=False):
     """Rebuild a '- item' or '1. item' list from report.py with every item escaped (same split as the HTML)."""
     items = [line.lstrip("-0123456789. ").strip() for line in markdown_lines.splitlines()]
