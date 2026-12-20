@@ -8,12 +8,26 @@ fermentiq/safe_parse.py (real-PDF check, page limit, time limit).
 """
 
 import os
+import sys
 from pathlib import Path
 
 import pandas as pd
 import streamlit as st
 
-from fermentiq import about
+# After a deploy, Streamlit Cloud runs the new app.py but can keep the previous fermentiq modules in
+# memory (seen live: an ImportError for a function added in the same deploy). If any package file
+# changed since the modules were loaded, drop them so this run imports the code that is deployed.
+_PACKAGE_FILES = sorted((Path(__file__).parent / "fermentiq").glob("*.py"))
+_CODE_STAMP = tuple((f.name, f.stat().st_mtime_ns, f.stat().st_size) for f in _PACKAGE_FILES)
+if "fermentiq" in sys.modules and getattr(sys.modules["fermentiq"], "code_stamp", None) != _CODE_STAMP:
+    for _name in [n for n in sys.modules if n == "fermentiq" or n.startswith("fermentiq.")]:
+        del sys.modules[_name]
+
+import fermentiq  # noqa: E402  (after the stale-module check above)
+
+fermentiq.code_stamp = _CODE_STAMP
+
+from fermentiq import about  # noqa: E402
 from fermentiq.charts import ALL_CHARTS, render_png
 from fermentiq.checks import run_checks
 from fermentiq.exports import build_chart_zip, build_excel, build_pdf
