@@ -73,3 +73,26 @@ def test_run_id_is_a_safe_file_name(group):
     assert rid and len(rid) <= 60
     assert set(rid) <= set("abcdefghijklmnopqrstuvwxyz0123456789_-")
     assert not rid.startswith((".", "-", "_"))
+
+
+ODD_TEXT = {"very long": "X" * 3000, "emoji and CJK": "🧫細菌🦠" * 20, "control characters": "a\x00b\x07c\x1bd\x0be",
+            "right-to-left override": "\u202eevil\u202c"}
+
+
+@pytest.mark.parametrize("text", ODD_TEXT.values(), ids=ODD_TEXT.keys())
+def test_every_export_survives_odd_text(text, caplog):
+    record = parse_record(SAMPLE)
+    record.header.update(organism=text, equipment=text, group_id=text)
+    record.header["members"] = [text]
+    record.notes = [{"page": 1, "text": text}]
+    record.signatures["raw"] = text
+    record.signatures["operator"] = text
+    findings, kin = run_checks(record), analyze(record)
+    with caplog.at_level("DEBUG"):
+        assert build_pdf(record, findings, kin).startswith(b"%PDF")
+        assert build_excel(record, findings, kin)[:2] == b"PK"
+        assert "<html" in build_html_report(record, findings, kin).lower()
+    record_chars = {ch for ch in text if not ch.isascii()}  # e.g. fpdf2 quoting characters its font lacks
+    leaks = [r.getMessage() for r in caplog.records
+             if text[:5] in r.getMessage() or record_chars & set(r.getMessage())]
+    assert not leaks, "record text reached the log"

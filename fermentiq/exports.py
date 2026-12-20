@@ -1,6 +1,7 @@
 """Downloadable outputs, all built in memory: PDF report, Excel workbook, chart images (ZIP)."""
 
 import io
+import logging
 import zipfile
 from datetime import datetime
 from pathlib import Path
@@ -9,6 +10,7 @@ import matplotlib
 import pandas as pd
 from fpdf import FPDF
 from fpdf.fonts import FontFace
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.styles import Font
 
 from . import about
@@ -16,6 +18,21 @@ from .charts import ALL_CHARTS, render_png
 from .html_report import ISSUE_NAMES, SEVERITY_LABELS, run_title, sample_label
 from .report import interpretation, questions_for_review, verdict
 from .style import get_theme
+
+# fpdf2 warns about characters its font lacks by quoting them, which would put record text in the server log
+logging.getLogger("fpdf").setLevel(logging.ERROR)
+PDF_CELL_MAX = 300  # characters; longer text from a record is shortened so a table row fits on one page
+
+
+def _short(value, limit=PDF_CELL_MAX):
+    text = str(value)
+    return text if len(text) <= limit else text[:limit - 1] + "…"
+
+
+def _excel_safe(frame):
+    """Remove control characters Excel files can't hold (a record could contain them) from text cells."""
+    clean = lambda v: ILLEGAL_CHARACTERS_RE.sub("", v) if isinstance(v, str) else v
+    return frame.apply(lambda column: column if pd.api.types.is_numeric_dtype(column) else column.map(clean))
 
 FONT_DIR = Path(matplotlib.get_data_path()) / "fonts" / "ttf"  # DejaVu Sans ships with matplotlib (has μ, ⁻¹, →)
 
@@ -75,7 +92,7 @@ class _ReportPDF(FPDF):
             for values in [headers] + rows:
                 row = table.row()
                 for value in values:
-                    row.cell(str(value))
+                    row.cell(_short(value))
         self.ln(2)
 
 
@@ -241,7 +258,7 @@ def build_excel(record, findings, kin):
                             ("Growth rates", rates), ("Process (raw)", raw(record.process)),
                             ("Pellets (raw)", raw(record.pellets)), ("OD600 (raw)", raw(record.od)),
                             ("Signatures", record.signatures), ("Settings", settings_sheet)]:
-            frame.to_excel(writer, sheet_name=name, index=False)
+            _excel_safe(frame).to_excel(writer, sheet_name=name, index=False)
             sheet = writer.sheets[name]
             sheet.freeze_panes = "A2"
             for cell in sheet[1]:
