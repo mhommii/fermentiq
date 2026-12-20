@@ -1,10 +1,22 @@
 """After a deploy the server may still hold the previous fermentiq modules; app.py must load the new code."""
 
+import sys
 from pathlib import Path
 
+import pytest
 from streamlit.testing.v1 import AppTest
 
 APP = Path(__file__).resolve().parents[1] / "app.py"
+
+
+@pytest.fixture(autouse=True)
+def keep_loaded_modules():
+    """app.py may drop and re-import the fermentiq modules; put the originals back for the other tests."""
+    saved = {name: module for name, module in sys.modules.items() if name.split(".")[0] == "fermentiq"}
+    yield
+    for name in [n for n in sys.modules if n.split(".")[0] == "fermentiq"]:
+        del sys.modules[name]
+    sys.modules.update(saved)
 
 
 def test_app_reloads_stale_package_modules():
