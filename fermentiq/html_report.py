@@ -12,6 +12,7 @@ import pandas as pd
 
 from . import about
 from .charts import plot_growth, plot_ln_od, plot_pellet, plot_ph, render_png
+from .guidance import how_to_fix
 from .report import interpretation, questions_for_review, run_id, verdict
 from .style import get_theme
 
@@ -112,6 +113,9 @@ td.values {{ width: 230px; font-variant-numeric: tabular-nums; }}
 .arrow {{ color: var(--muted); margin: 0 4px; }}
 .expected {{ color: var(--ink-2); }}
 td.why {{ color: var(--ink-2); }}
+td.page {{ white-space: nowrap; width: 44px; color: var(--muted); font-variant-numeric: tabular-nums; }}
+.fix {{ color: var(--ink); margin-top: 4px; }}
+.fix b {{ font-weight: 600; }}
 .num-table td, .num-table th {{ font-variant-numeric: tabular-nums; }}
 .num-table td.r, .num-table th.r {{ text-align: right; padding-right: 18px; }}
 .flag {{ color: var(--muted); font-size: 12px; }}
@@ -149,13 +153,15 @@ def _chart(plot_fn, kin, alt, theme):
 def _findings_table(rows):
     body = "".join(
         f"<tr><td class='sample'>{escape(sample_label(r['sample']))}</td>"
+        f"<td class='page'>{escape(str(r.get('page', '')))}</td>"
         f"<td class='issue'>{escape(ISSUE_NAMES.get(r['check'], r['check']))}</td>"
         f"<td class='values'><span class='recorded'>{escape(str(r['recorded']))}</span>"
         f"<span class='arrow'>→</span><span class='expected'>{escape(str(r['expected']))}</span></td>"
-        f"<td class='why'>{escape(str(r['message']))}</td></tr>"
+        f"<td class='why'>{escape(str(r['message']))}"
+        f"<div class='fix'><b>How to fix:</b> {escape(how_to_fix(r['check']))}</div></td></tr>"
         for _, r in rows.iterrows())
-    return ("<table><thead><tr><th>Sample</th><th>Issue</th><th>Recorded → Expected</th>"
-            f"<th>Why it matters</th></tr></thead><tbody>{body}</tbody></table>")
+    return ("<table><thead><tr><th>Sample</th><th>Page</th><th>Issue</th><th>Recorded → Expected</th>"
+            f"<th>Why it matters and how to fix</th></tr></thead><tbody>{body}</tbody></table>")
 
 
 def _findings_section(findings, t):
