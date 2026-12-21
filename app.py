@@ -31,8 +31,7 @@ from fermentiq import about  # noqa: E402
 from fermentiq.charts import ALL_CHARTS, render_png
 from fermentiq.checks import run_checks
 from fermentiq.exports import build_chart_zip, build_excel, build_pdf
-from fermentiq.guidance import HOW_TO_FIX, how_to_fix
-from fermentiq.hero import HERO_HEIGHT, hero_html
+from fermentiq.guidance import how_to_fix
 from fermentiq.html_report import ISSUE_NAMES, SEVERITY_LABELS, build_html_report, run_title, sample_label
 from fermentiq.kinetics import analyze
 from fermentiq.report import (interpretation, md_escape, md_list, questions_for_review, run_id, sort_by_sample,
@@ -51,7 +50,6 @@ st.set_page_config(page_title="FermentIQ", page_icon=":material/science:", layou
 state = st.session_state
 state.setdefault("analyses", {})  # (file key, settings) -> analysis, for this browser session only
 state.setdefault("records", {})  # file key -> parsed record, so changing a setting doesn't re-read the PDF
-state.setdefault("submitted", [])  # (file id, name, bytes) the visitor submitted; memory only, this session only
 
 
 SEVERITY_ICONS = {"critical": ":material/error:", "major": ":material/warning:", "minor": ":material/info:"}
@@ -75,60 +73,21 @@ def finding_card(row, show_severity):
 # ---------- analysis (in memory) ----------
 
 def analyse(key, name, data, settings):
-    """Check one record, showing each step as it finishes. Results are kept for this session only."""
     cache_key = (key, settings)
     if cache_key not in state.analyses:
-        with st.status(f"Checking {md_escape(name)}", expanded=True) as status:
-            try:
-                if key not in state.records:  # checked and parsed in a separate, time-limited process
-                    st.write("Checking it's a real, typed PDF and reading its pages")
-                    state.records[key] = parse_upload(data, name)
-                record = state.records[key]
-                st.write(f"Running the {len(HOW_TO_FIX)} checks")
-                findings = run_checks(record, settings)
-                st.write("Working out the growth kinetics")
-                kin = analyze(record, settings)
-                state.analyses[cache_key] = {"record": record, "findings": findings, "kin": kin}
-                status.update(label="Review ready", state="complete", expanded=False)
-            except ValueError as error:  # FermentIQ's own plain-language messages
-                state.analyses[cache_key] = {"error": f"Reason: {error}."}
-                status.update(label="This file couldn't be checked", state="error", expanded=False)
-            except Exception:  # anything unexpected: no technical traceback for visitors
-                state.analyses[cache_key] = {"error": "Reason: the file couldn't be read. Make sure it's the "
-                                                      "typed batch record PDF, not a scan or photo."}
-                status.update(label="This file couldn't be checked", state="error", expanded=False)
+        try:
+            if key not in state.records:  # checked and parsed in a separate, time-limited process
+                state.records[key] = parse_upload(data, name)
+            record = state.records[key]
+            findings = run_checks(record, settings)
+            kin = analyze(record, settings)
+            state.analyses[cache_key] = {"record": record, "findings": findings, "kin": kin}
+        except ValueError as error:  # FermentIQ's own plain-language messages
+            state.analyses[cache_key] = {"error": f"Reason: {error}."}
+        except Exception:  # anything unexpected: no technical traceback for visitors
+            state.analyses[cache_key] = {"error": "Reason: the file couldn't be read. Make sure it's the "
+                                                  "typed batch record PDF, not a scan or photo."}
     return state.analyses[cache_key]
-
-
-# ---------- which record is shown ----------
-
-def submit_uploads():
-    """'Submit your report': keep the chosen files in memory for this session and open their review."""
-    state.submitted = [(f.file_id, f.name, f.getvalue()) for f in state.get("landing_uploads") or []]
-    state.use_sample = False
-
-
-def use_sample():
-    state.submitted = []
-    state.use_sample = True
-
-
-def check_another():
-    """Back to the landing page. The submitted files are dropped from memory."""
-    state.submitted = []
-    state.use_sample = False
-
-
-sources = list(state.submitted)
-if not sources and state.get("use_sample") and SAMPLE_PDF.exists():
-    sources = [("sample", "Sample batch record (anonymized)", SAMPLE_PDF.read_bytes())]
-
-# forget analyses of files the visitor is no longer looking at
-live = {key for key, _, _ in sources}
-for cache_key in [k for k in state.analyses if k[0] not in live]:
-    del state.analyses[cache_key]
-for file_key in [k for k in state.records if k not in live]:
-    del state.records[file_key]
 
 
 # ---------- sidebar ----------
@@ -136,6 +95,21 @@ for file_key in [k for k in state.records if k not in live]:
 with st.sidebar:
     st.title("FermentIQ")
     st.caption(about.TAGLINE)
+
+    uploads = st.file_uploader("Batch record PDF", type="pdf", accept_multiple_files=True,
+                               help="Typed BioFlo 120 batch record. You can upload several; each gets its own report.")
+    sources = [(f.file_id, f.name, f.getvalue()) for f in uploads]
+    if sources:
+        state.use_sample = False
+    elif state.get("use_sample") and SAMPLE_PDF.exists():
+        sources = [("sample", "Sample batch record (anonymized)", SAMPLE_PDF.read_bytes())]
+
+    # forget analyses of files the visitor removed
+    live = {key for key, _, _ in sources}
+    for cache_key in [k for k in state.analyses if k[0] not in live]:
+        del state.analyses[cache_key]
+    for file_key in [k for k in state.records if k not in live]:
+        del state.records[file_key]
 
     current = sources[0] if sources else None
     if len(sources) > 1:
@@ -169,7 +143,24 @@ with st.sidebar:
                                 od_linear_limit=od_limit, od_warning_level=od_warning,
                                 ph_offset_tolerance=ph_tolerance)
 
-    downloads = st.container()  # filled in once the record has been checked
+    result = analyse(*current, settings) if current else None
+    if result and "error" not in result:
+        st.divider()
+        st.subheader("Download")
+        record, findings, kin = result["record"], result["findings"], result["kin"]
+        name = run_id(record)
+        st.download_button("Report (HTML)", lambda: build_html_report(record, findings, kin, theme_key),
+                           file_name=f"{name}_report.html", mime="text/html", icon=":material/language:",
+                           width="stretch")
+        st.download_button("Report (PDF)", lambda: build_pdf(record, findings, kin, theme_key),
+                           file_name=f"{name}_report.pdf", mime="application/pdf",
+                           icon=":material/picture_as_pdf:", width="stretch")
+        st.download_button("Data (Excel)", lambda: build_excel(record, findings, kin),
+                           file_name=f"{name}_data.xlsx", icon=":material/table_view:", width="stretch",
+                           mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        st.download_button("Charts (PNG, zip)", lambda: build_chart_zip(kin, theme_key),
+                           file_name=f"{name}_charts.zip", mime="application/zip", icon=":material/image:",
+                           width="stretch")
 
     st.divider()
     st.caption(":material/lock: Files are analyzed in memory and never stored.")
@@ -179,36 +170,22 @@ with st.sidebar:
 # ---------- main area ----------
 
 def welcome():
-    text, picture = st.columns([1.05, 1], gap="large", vertical_alignment="center")
-    with text:
-        st.markdown(":blue[**Review by exception for BioFlo 120 batch records**]")
-        st.title("Find the errors in a batch record before your reviewer does.")
-        st.markdown("Upload a BioFlo 120 batch record and get an automated QA-style review in seconds: every "
-                    "calculation re-checked, documentation gaps flagged, and the growth kinetics worked out.")
-        with st.container(border=True):
-            uploads = st.file_uploader("Your batch record PDF", type="pdf", accept_multiple_files=True,
-                                       key="landing_uploads",
-                                       help="Typed BioFlo 120 batch record, up to 20 MB, no scans. You can add "
-                                            "several; each gets its own report.")
-            submit, sample = st.columns(2)
-            submit.button("Submit your report", type="primary", icon=":material/send:", key="submit",
-                          disabled=not uploads, on_click=submit_uploads, width="stretch")
-            if SAMPLE_PDF.exists():
-                sample.button("Try the sample record", icon=":material/play_arrow:", key="try_sample",
-                              on_click=use_sample, width="stretch",
-                              help="A real bioreactor run with every identity removed. No upload needed.")
-        st.caption(f"{len(HOW_TO_FIX)} checks · Page number on every finding · "
-                   ":material/lock: Files are analyzed in memory and never stored")
-    with picture:
-        st.iframe(hero_html(), height=HERO_HEIGHT)
-        st.caption("A sample report, taken apart. Move your pointer over it or use its buttons.")
+    st.title("FermentIQ")
+    st.markdown("#### Find the errors in a batch record before your reviewer does.")
+    st.markdown("Upload a BioFlo 120 batch record and get an automated QA-style review in seconds: every "
+                "calculation re-checked, documentation gaps flagged, and the growth kinetics worked out.")
+    if SAMPLE_PDF.exists():
+        if st.button("Try the sample record", icon=":material/play_arrow:", type="primary"):
+            state.use_sample = True
+            st.rerun()
+        st.caption("A real bioreactor run with every identity removed. No upload needed.")
 
-    st.subheader("How it works")
+    st.subheader("How to use it")
     c1, c2, c3 = st.columns(3)
-    c1.markdown("**1. Submit**  \nAdd one or more typed batch-record PDFs above and press **Submit your report**.")
-    c2.markdown("**2. Review**  \nThe checks run, then the summary, findings and growth charts open on this page.")
-    c3.markdown("**3. Download**  \nPick a theme in the side menu and download the report as PDF or HTML, the "
-                "data as Excel, or the charts as images.")
+    c1.markdown("**1. Upload**  \nDrop one or more typed batch-record PDFs into the sidebar.")
+    c2.markdown("**2. Review**  \nCheck the summary, findings and growth charts in the tabs.")
+    c3.markdown("**3. Download**  \nPick a theme and download the report as PDF or HTML, the data as "
+                "Excel, or the charts as images.")
 
     st.subheader("What it checks")
     c1, c2 = st.columns(2)
@@ -233,36 +210,11 @@ def welcome():
                 f"[LinkedIn]({about.LINKEDIN_URL})")
 
 
-def report_header():
-    title, action = st.columns([4, 1.3], vertical_alignment="bottom")
-    title.title("Batch Record Review")
-    action.button("Check another record", icon=":material/upload_file:", key="check_another",
-                  on_click=check_another, width="stretch")
-
-
-def download_buttons(result):
-    record, findings, kin = result["record"], result["findings"], result["kin"]
-    name = run_id(record)
-    st.divider()
-    st.subheader("Download")
-    st.download_button("Report (HTML)", lambda: build_html_report(record, findings, kin, theme_key),
-                       file_name=f"{name}_report.html", mime="text/html", icon=":material/language:",
-                       width="stretch")
-    st.download_button("Report (PDF)", lambda: build_pdf(record, findings, kin, theme_key),
-                       file_name=f"{name}_report.pdf", mime="application/pdf",
-                       icon=":material/picture_as_pdf:", width="stretch")
-    st.download_button("Data (Excel)", lambda: build_excel(record, findings, kin),
-                       file_name=f"{name}_data.xlsx", icon=":material/table_view:", width="stretch",
-                       mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-    st.download_button("Charts (PNG, zip)", lambda: build_chart_zip(kin, theme_key),
-                       file_name=f"{name}_charts.zip", mime="application/zip", icon=":material/image:",
-                       width="stretch")
-
-
 def show_report(name, result):
     record, findings, kin = result["record"], result["findings"], result["kin"]
     df, mu, fit = kin["table"], kin["mu_max"], kin["logistic"]
     organism, equipment, group, run_date = run_title(record, kin)
+    st.title("Batch Record Review")
     organism, equipment, group, run_date, name = map(md_escape, (organism, equipment, group, run_date, name))
     st.caption(f"{organism} growth in {equipment} · {group} · {run_date} · {len(df)} samples · "
                f"{df['t_min'].max():.0f} min run · {name}")
@@ -351,12 +303,8 @@ def show_report(name, result):
 
 if not current:
     welcome()
+elif "error" in result:
+    st.title("Batch Record Review")
+    st.error(f"**{md_escape(current[1])}** couldn't be analyzed. {md_escape(result['error'])}")
 else:
-    report_header()
-    result = analyse(*current, settings)  # the check steps show here, under the title, the first time
-    if "error" in result:
-        st.error(f"**{md_escape(current[1])}** couldn't be analyzed. {md_escape(result['error'])}")
-    else:
-        with downloads:
-            download_buttons(result)
-        show_report(current[1], result)
+    show_report(current[1], result)

@@ -30,31 +30,13 @@ def test_app_reloads_stale_package_modules():
     try:
         app = AppTest.from_file(str(APP), default_timeout=60).run()
         assert not app.exception, app.exception
-        assert app.button(key="try_sample").label == "Try the sample record"  # the landing page rendered
+        assert app.button[0].label == "Try the sample record"  # the landing page rendered
     finally:
         report.sort_by_sample = stale_function
 
 
 def test_sample_record_runs_in_the_app():
     app = AppTest.from_file(str(APP), default_timeout=120).run()
-    app.button(key="try_sample").click().run()
+    app.button[0].click().run()
     assert not app.exception, app.exception
-    assert any("Needs review" in e.value for e in app.error)  # the verdict banner, on the same page
-
-
-def test_landing_page_has_the_upload_box_in_the_main_area():
-    app = AppTest.from_file(str(APP), default_timeout=60).run()
-    assert not app.exception, app.exception
-    submit = app.button(key="submit")
-    assert submit.label == "Submit your report"
-    assert submit.disabled  # nothing to submit until a PDF is chosen
-    assert not app.sidebar.button  # nothing to upload or start from in the side menu any more
-
-
-def test_check_another_record_goes_back_to_the_landing_page():
-    app = AppTest.from_file(str(APP), default_timeout=120).run()
-    app.button(key="try_sample").click().run()
-    app.button(key="check_another").click().run()
-    assert not app.exception, app.exception
-    assert app.button(key="submit").label == "Submit your report"
-    assert not app.session_state["submitted"]
+    assert any("Needs review" in e.value for e in app.error)  # the verdict banner
