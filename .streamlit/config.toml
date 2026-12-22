@@ -1,10 +1,13 @@
-# Same palette as fermentiq/style.py so the app and the reports look like one product.
+# Same palette as the "Modern tech" report theme in fermentiq/style.py, so the app matches the dark
+# 3D picture on the landing page. primaryColor is a darker teal than the theme's accent so white button
+# text stays readable (about 5:1); linkColor is a lighter teal so links stand out on the dark page.
 [theme]
-base = "light"
-primaryColor = "#2a78d6"
-backgroundColor = "#fcfcfb"
-secondaryBackgroundColor = "#f4f3ef"
-textColor = "#0b0b0b"
+base = "dark"
+primaryColor = "#0b7f62"
+backgroundColor = "#0b1120"
+secondaryBackgroundColor = "#111827"
+textColor = "#e6edf5"
+linkColor = "#3ee6b0"
 font = "sans serif"
 
 [server]
