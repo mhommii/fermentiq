@@ -54,7 +54,7 @@ def with_od600(*values):
 
 @cache
 def _cells():
-    """(table, sample, field) -> (page index, box) for every entry on the form."""
+    """(table, sample, field) -> (page index, box) for every entry on the form. Headings: ("heading", page, field)."""
     boxes, count = {}, {"process": 0, "od": 0}
     with pdfplumber.open(SAMPLE) as pdf:
         for index, page in enumerate(pdf.pages):
@@ -70,6 +70,7 @@ def _cells():
             if kind is None:
                 continue
             columns = find_columns(texts[0], columns)
+            boxes |= {("heading", index + 1, name): (index, table.rows[0].cells[at]) for name, at in columns.items()}
             for row, shape in zip(texts[1:], table.rows[1:]):
                 if is_signature_row(row) or (kind == "pellets" and not clean(row[0]).isdigit()) or (
                         kind != "pellets" and row[columns["date"]] is None):
@@ -88,7 +89,10 @@ def _cells():
 
 
 def edited_pdf(*changes, without_pages=()):
-    """The same changes made in the PDF itself: the old text is taken out of the cell and the new text put in."""
+    """The same changes made in the PDF itself: the old text is taken out of the cell and the new text put in.
+
+    ("heading", page, field, text) changes the heading of a column.
+    """
     pdf = pymupdf.open(SAMPLE)
     texts = {}
     for table, samples, field, text in changes:

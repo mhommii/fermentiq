@@ -114,7 +114,7 @@ def test_sample_record_opens_and_the_landing_page_comes_back(app):
     assert not app.exception, app.exception
     assert app.query_params["view"] == "sample"  # the review has an address of its own
     assert "Needs review" in page(app)
-    assert [tab.label for tab in app.tabs] == ["Findings", "Questions", "Growth", "Process", "Full report"]
+    assert [tab.label for tab in app.tabs] == ["Findings", "Record", "Questions", "Growth", "Process", "Report"]
     app.button(key="check_another").click().run()
     assert not app.exception, app.exception
     assert on_landing_page(app) and "view" not in app.query_params
@@ -177,6 +177,19 @@ def test_filters_choose_what_is_listed(app, record):
     assert "<h2>Page 1</h2>" in page(app)
     app.pills(key="severities").set_value([]).run()
     assert "No findings of the kinds chosen above." in page(app)
+
+
+def test_the_record_opens_on_its_worst_page_and_can_be_turned(app, record):
+    open_sample(app, record)
+    pages = app.segmented_control(key="page_of_sample")
+    assert pages.options == ["1", "3", "4", "5", "6", "7", "9", "10"] and pages.value == 4
+    assert "<h2>Pellet and Gram stain table</h2><p class='fq-key'>10 findings on this page</p>" in page(app)
+    pages.set_value(9).run()
+    assert not app.exception, app.exception
+    assert "<h2>OD600 table</h2><p class='fq-key'>7 findings on this page</p>" in page(app)
+    app.number_input(key="set_od_warning_level").set_value(0.98).run()  # one reading is now below this limit
+    assert app.segmented_control(key="page_of_sample").value == 9  # the page that was open stays open
+    assert "<h2>OD600 table</h2><p class='fq-key'>6 findings on this page</p>" in page(app)
 
 
 def test_reviewing_the_sample_does_not_change_it(record):

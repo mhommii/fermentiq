@@ -42,6 +42,8 @@ Turning the same record into growth kinetics usually means retyping it into a sp
 **The review page**
 - An overall verdict and the key numbers, then every finding with its page, the right value and how to fix it,
   grouped by severity, page or sample
+- The record itself, marked in blue pen like a reviewer's copy: wrong numbers struck through with the right ones beside
+  them, other errors circled or underlined, and a note for each. It also shows how every entry was read
 - Questions to settle with the team, charts that show a sample's values when you point at it, and the full report
 - Several records at once: a list shows the result of each, so you know which one to open first
 
@@ -87,6 +89,7 @@ python -m fermentiq "record.pdf" --theme lab
 app.py                         starts the web app and loads the current code
 fermentiq/webapp.py            the app's pages (landing page with upload box, review, settings, downloads)
 fermentiq/webview.py           the app's own HTML pieces and their styles
+fermentiq/markup.py            the record with its findings marked on it, page by page
 fermentiq/live_charts.py       the four charts on the review page, drawn by the browser
 fermentiq/hero.py              the landing page's 3D picture, drawn from the sample's real results
 fermentiq/parse_record.py      PDF -> structured tables (keeps raw text for GDP checks)

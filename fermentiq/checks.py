@@ -2,7 +2,7 @@
 
 Each check looks at the parsed record and returns Findings. Severity levels:
   critical - a recorded number is wrong (affects results)
-  major    - a procedure/documentation gap a QA reviewer would reject
+  major    - a procedure/documentation gap a QA reviewer would ask to correct
   minor    - a style/consistency issue to fix next time
 """
 
@@ -209,6 +209,11 @@ def check_od(record, cfg):
 
 # ---------- time ----------
 
+def lacks_unit(row):
+    """Is this row's time point clear, but written without its unit?"""
+    return pd.notna(row["time_point_min"]) and not re.search(r"min|\d\s*(h|')", row["raw_time_point"].lower())
+
+
 def check_times(record, cfg):
     findings = []
     proc = used(record.process)
@@ -234,15 +239,16 @@ def check_times(record, cfg):
                 "Recorded time point doesn't match the elapsed clock time."))
     merged = proc.merge(used(record.od), on="sample", suffixes=("_process", "_od"))
     for _, row in merged.iterrows():
-        if abs(row["time_point_min_process"] - row["time_point_min_od"]) > cfg.time_tolerance_min:
-            by_clock = "" if pd.isna(row["elapsed_min"]) else f" (clock: {row['elapsed_min']:.0f} min)"
+        on_process, on_od, by_clock = row["time_point_min_process"], row["time_point_min_od"], row["elapsed_min"]
+        if abs(on_process - on_od) > cfg.time_tolerance_min:
+            recorded, expected = f"{on_od:.0f} min on OD page", f"{on_process:.0f} min on process page"
+            if abs(on_od - by_clock) < abs(on_process - by_clock):  # the wrong time is on the process page
+                recorded, expected = expected, recorded
             findings.append(Finding(
-                "time_cross_page", "major", row["sample"], "time_point",
-                f"{row['time_point_min_od']:.0f} min on OD page",
-                f"{row['time_point_min_process']:.0f} min on process page{by_clock}",
+                "time_cross_page", "major", row["sample"], "time_point", recorded,
+                expected + ("" if pd.isna(by_clock) else f" (clock: {by_clock:.0f} min)"),
                 "The same sample has different time points on different pages."))
-    no_unit = [r for t in (proc, used(record.od)) for _, r in t.iterrows()
-               if pd.notna(r["time_point_min"]) and not re.search(r"min|\d\s*(h|')", r["raw_time_point"].lower())]
+    no_unit = [row for table in (proc, used(record.od)) for _, row in table.iterrows() if lacks_unit(row)]
     if no_unit:
         samples = sorted({str(r["sample"]) for r in no_unit}, key=int)
         findings.append(Finding("time_units", "minor", ", ".join(samples), "time_point",
@@ -404,10 +410,13 @@ def check_unused_rows(record, cfg):
     return findings
 
 
+DATE_FORMAT = r"^\d{2}/\d{2}/\d{2}$"
+
+
 def check_formats(record, cfg):
     findings = []
     dates = pd.concat([used(record.process), used(record.od)])
-    bad = dates[~dates["raw_date"].str.match(r"^\d{2}/\d{2}/\d{2}$")]
+    bad = dates[~dates["raw_date"].str.match(DATE_FORMAT)]
     if len(bad):
         findings.append(Finding("date_format", "minor", ", ".join(map(str, sorted(set(bad["sample"])))),
                                 "date", ", ".join(sorted({date or "blank" for date in bad["raw_date"]})),
