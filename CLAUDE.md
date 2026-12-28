@@ -20,6 +20,8 @@ package (`fermentiq/`) that reviews bioreactor batch records like a QA reviewer 
   shown with st.iframe, which runs JavaScript with same-origin access, so unescaped text is an XSS hole.
   In the app, PDF text going into st.markdown/caption/error goes through `report.md_escape`, and into
   st.html through `webview.e`. The charts on the page (live_charts.py) hold only numbers, never PDF text.
+  The page runs one script of its own, the constant `webview.BACK_BUTTON`: never turn on
+  `unsafe_allow_javascript` for anything else.
   Excel exports never store a cell as a formula, and file names come only from `report.run_id`.
   `tests/test_hostile_input.py` plants attacks in every field: extend it when adding a new output.
 - Real lab data lives only in data/private/ and tests/private/, which are git-ignored. Never commit them.

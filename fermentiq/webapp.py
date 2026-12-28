@@ -49,6 +49,8 @@ def main(code_stamp):
     for name, start in CHOICES.items():  # set here, not by the menus, so they survive while no menu is on the page
         state[name] = state.get(name, start)
     st.html(webview.STYLE)
+    with st.container(key="back_button"):
+        st.html(webview.BACK_BUTTON, unsafe_allow_javascript=True)
     st.logo(str(WORDMARK), size="large")
 
     view = st.query_params.get("view")

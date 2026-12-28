@@ -10,6 +10,7 @@ import pytest
 from fpdf import FPDF
 from streamlit.testing.v1 import AppTest
 
+from fermentiq import webview
 from fermentiq.about import GITHUB_URL, LINKEDIN_URL
 from fermentiq.checks import run_checks
 from fermentiq.exports import build_excel, build_pdf
@@ -264,6 +265,17 @@ def test_files_with_the_same_name_can_both_be_opened(app):
     assert "This file couldn't be checked" in page(app) and "record.pdf (2)" in page(app)
     assert plain(app.error[0].value) == ("This doesn't look like a BioFlo 120 batch record: no process, pellet, "
                                          "OD600 table found.")
+
+
+def test_the_back_button_script_is_the_only_one(app, record):
+    def scripts():
+        return [block.value for block in app.html if block.proto.unsafe_allow_javascript]
+
+    assert scripts() == [webview.BACK_BUTTON]
+    open_sample(app, record)
+    assert scripts() == [webview.BACK_BUTTON]
+    code = "".join(path.read_text(encoding="utf-8") for path in (ROOT / "fermentiq").glob("*.py"))
+    assert code.count("unsafe_allow_javascript") == 1
 
 
 def test_unexpected_errors_are_never_quoted(app, record, monkeypatch):
