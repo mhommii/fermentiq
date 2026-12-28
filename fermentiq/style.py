@@ -1,4 +1,4 @@
-"""Report themes: one set of colors drives the charts, the HTML report and the PDF.
+"""Report themes: one set of colors drives the charts, the web report and the PDF.
 
 Every chart and report takes a Theme. Series colors were checked for colorblind
 safety against each theme's own background (Print is greyscale and relies on
@@ -6,6 +6,9 @@ marker shapes and line styles instead of color).
 """
 
 from dataclasses import dataclass, field
+from pathlib import Path
+
+FONTS = Path(__file__).parent / "fonts"  # Fira Sans (open licence, OFL.txt) for the PDF and the charts
 
 
 @dataclass(frozen=True)
@@ -14,57 +17,68 @@ class Theme:
     label: str
     description: str
     dark: bool
-    surface: str          # card / chart background
-    page: str             # page background behind cards
+    surface: str          # background of the report and its charts
     ink: str              # titles, values
-    ink_secondary: str    # body text, legend
-    muted: str            # axis labels, ticks, notes
+    ink_secondary: str    # smaller text, legends, axis labels
+    muted: str            # lines that aren't data: the fitted curve, boxes to tick, lines to sign on
     grid: str
     baseline: str
-    border: str
-    accent: str           # section numbers, links
+    pen: str              # the reviewer's pen: right values and links
     series: tuple         # data colors, always used in this order
     status: dict = field(default_factory=dict)  # critical / major / minor (always shown with a text label)
     markers: tuple = ("o", "o", "o")
     linestyles: tuple = ("-", "-", "-")
-    table_padding: int = 8  # px; smaller = denser tables
+    paper: str = "#efeee8"  # behind words and numbers quoted from the record
+    paper_ink: str = "#1b2430"
+
+    @property
+    def line(self):
+        """Lines between the parts of a report. The grid of a chart is too faint for them in a dark look."""
+        return self.baseline if self.dark else self.grid
+
+    @property
+    def paper_pen(self):
+        """What strikes through a wrong number. Paper is light in every look, so a light pen would not show on it."""
+        return "#2456d6" if self.dark else self.pen
 
 
-STATUS = {"critical": "#d03b3b", "major": "#ec835a", "minor": "#fab219"}
+ON_DARK = {"critical": "#d03b3b", "major": "#ec835a", "minor": "#fab219"}
+ON_WHITE = {"critical": "#d03b3b", "major": "#e0652f", "minor": "#c98500"}  # the same colors, dark enough to be seen
 
 THEMES = {
     "classic": Theme(
-        "classic", "Classic", "Warm off-white with blue and orange. Balanced for screen and print.", False,
-        surface="#fcfcfb", page="#f4f3ef", ink="#0b0b0b", ink_secondary="#52514e", muted="#898781",
-        grid="#e1e0d9", baseline="#c3c2b7", border="rgba(11,11,11,0.10)", accent="#2a78d6",
-        series=("#2a78d6", "#eb6834", "#1baf7a"), status=STATUS),
+        "classic", "Classic", "White with blue and orange. Balanced for screen and print.", False,
+        surface="#ffffff", ink="#0b0b0b", ink_secondary="#52514e", muted="#898781",
+        grid="#e1e0d9", baseline="#c3c2b7", pen="#2456d6",
+        series=("#2a78d6", "#eb6834", "#1baf7a"), status=ON_WHITE),
     "dark": Theme(
         "dark", "Dark", "Dark background for screens and presentations. Not for printing.", True,
-        surface="#1a1a19", page="#0d0d0d", ink="#ffffff", ink_secondary="#c3c2b7", muted="#898781",
-        grid="#2c2c2a", baseline="#383835", border="rgba(255,255,255,0.10)", accent="#3987e5",
-        series=("#3987e5", "#d95926", "#199e70"), status=STATUS),
+        surface="#1a1a19", ink="#ffffff", ink_secondary="#c3c2b7", muted="#898781",
+        grid="#2c2c2a", baseline="#383835", pen="#8fb0ff",
+        series=("#3987e5", "#d95926", "#199e70"), status=ON_DARK, paper="#f4f3ef"),
     "print": Theme(
         "print", "Print (black & white)", "Pure white and greyscale. Lines and markers stay distinct on a "
         "black-and-white printer or photocopy.", False,
-        surface="#ffffff", page="#ffffff", ink="#000000", ink_secondary="#333333", muted="#666666",
-        grid="#dddddd", baseline="#999999", border="rgba(0,0,0,0.25)", accent="#000000",
+        surface="#ffffff", ink="#000000", ink_secondary="#333333", muted="#666666",
+        grid="#dddddd", baseline="#999999", pen="#000000",
         series=("#000000", "#555555", "#888888"),
-        status={"critical": "#000000", "major": "#666666", "minor": "#b3b3b3"},
-        markers=("o", "s", "^"), linestyles=("-", "--", ":")),
+        status={"critical": "#000000", "major": "#666666", "minor": "#8c8c8c"},
+        markers=("o", "s", "^"), linestyles=("-", "--", ":"), paper="#eeeeee", paper_ink="#000000"),
     "lab": Theme(
-        "lab", "Lab / clinical", "Crisp white with navy and teal. A formal QA-document look with denser tables.",
-        False, surface="#ffffff", page="#eef2f6", ink="#0f1e2e", ink_secondary="#3d4f63", muted="#7a8796",
-        grid="#e3e8ee", baseline="#c2ccd6", border="rgba(15,30,46,0.14)", accent="#2d5fa8",
-        series=("#2d5fa8", "#e07a2e", "#009aa0"), status=STATUS, table_padding=5),
+        "lab", "Lab / clinical", "Crisp white with navy and teal. A formal QA-document look.", False,
+        surface="#ffffff", ink="#0f1e2e", ink_secondary="#3d4f63", muted="#7a8796",
+        grid="#e3e8ee", baseline="#c2ccd6", pen="#2d5fa8",
+        series=("#2d5fa8", "#e07a2e", "#009aa0"), status=ON_WHITE, paper="#eceff2"),
     "modern": Theme(
-        "modern", "Modern tech", "Charcoal-blue with mint and electric-blue accents. A data-science dashboard look.",
-        True, surface="#111827", page="#0b1120", ink="#e6edf5", ink_secondary="#a9b6c6", muted="#6b7a8f",
-        grid="#1f2a3a", baseline="#2c3a4f", border="rgba(62,230,176,0.18)", accent="#10a882",
-        series=("#10a882", "#3b8ef0", "#d6578f"), status=STATUS),
+        "modern", "Modern tech", "Charcoal-blue with mint and electric-blue accents. The look of the website.", True,
+        surface="#111827", ink="#e6edf5", ink_secondary="#a9b6c6", muted="#6b7a8f",
+        grid="#1f2a3a", baseline="#2c3a4f", pen="#3ee6b0",
+        series=("#10a882", "#3b8ef0", "#d6578f"), status=ON_DARK, paper="#f4f3ef"),
 }
 DEFAULT_THEME = "classic"
 
-FIGURE_WIDTH = 7.5  # inches; every chart uses the same width so they line up in reports
+CHART_SIZE = 7.5, 3.6  # inches; every chart uses the same size
+CHART_SIZE_IN_REPORT = 3.75, 2.4  # two stand side by side
 
 
 def get_theme(theme):
@@ -74,15 +88,17 @@ def get_theme(theme):
     return THEMES[theme or DEFAULT_THEME]
 
 
-def rc_params(theme):
+def rc_params(theme, in_report=False):
     """Matplotlib settings for a theme (applied per chart, never globally)."""
     t = get_theme(theme)
     return {
-        "font.family": ["Segoe UI", "DejaVu Sans"],  # DejaVu covers symbols like μ and ⁻¹
+        "figure.figsize": CHART_SIZE_IN_REPORT if in_report else CHART_SIZE,
+        "figure.constrained_layout.use": True,  # everything beside, above and below the axes gets the room it needs
+        "font.family": ["Fira Sans", "DejaVu Sans"],
         "font.size": 9.5,
         "figure.facecolor": t.surface,
         "savefig.facecolor": t.surface,
-        "figure.dpi": 150,
+        "figure.dpi": 240 if in_report else 150,
         "axes.facecolor": t.surface,
         "axes.edgecolor": t.baseline,
         "axes.linewidth": 1,
@@ -91,18 +107,18 @@ def rc_params(theme):
         "axes.grid": True,
         "axes.grid.axis": "y",
         "axes.axisbelow": True,
-        "axes.labelcolor": t.muted,
+        "axes.labelcolor": t.ink_secondary,
         "axes.labelsize": 9,
         "axes.titlesize": 11,
-        "axes.titleweight": "semibold",
+        "axes.titleweight": "bold",
         "axes.titlecolor": t.ink,
         "axes.titlelocation": "left",
         "axes.titlepad": 22,
         "grid.color": t.grid,
         "grid.linewidth": 0.8,
         "grid.linestyle": "-",
-        "xtick.color": t.muted,
-        "ytick.color": t.muted,
+        "xtick.color": t.ink_secondary,
+        "ytick.color": t.ink_secondary,
         "xtick.labelsize": 8.5,
         "ytick.labelsize": 8.5,
         "xtick.major.size": 0,

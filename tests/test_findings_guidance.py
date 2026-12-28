@@ -7,10 +7,10 @@ import openpyxl
 import pandas as pd
 import pytest
 
-from fermentiq.checks import page_span, run_checks
+from fermentiq.checks import number_range, page_span, run_checks
 from fermentiq.exports import build_excel, build_pdf
-from fermentiq.guidance import HOW_TO_FIX, how_to_fix
-from fermentiq.html_report import ISSUE_NAMES, build_html_report
+from fermentiq.guidance import HOW_TO_FIX, ISSUE_NAMES, how_to_fix
+from fermentiq.html_report import build_html_report
 from fermentiq.kinetics import analyze
 from fermentiq.parse_record import parse_record
 
@@ -52,6 +52,11 @@ def test_page_span():
     assert page_span([]) == ""
 
 
+def test_number_range():
+    assert number_range(pd.Series([0.2, 0.13, 0.28]), 2) == "0.13–0.28"
+    assert number_range(pd.Series([3.9, 4.2]), 0) == "4"  # not "4–4"
+
+
 def test_every_check_has_how_to_fix():
     assert set(HOW_TO_FIX) == set(ISSUE_NAMES)
     assert all(text.endswith(".") and len(text) < 220 for text in HOW_TO_FIX.values())
@@ -61,8 +66,8 @@ def test_every_check_has_how_to_fix():
 def test_fix_and_page_in_every_report(record, findings):
     kin = analyze(record)
     html = build_html_report(record, findings, kin)
-    assert "How to fix:" in html and "<th>Page</th>" in html
-    assert html.count("How to fix:") == findings["check"].nunique()  # said once per issue, not once per sample
+    assert html.count("How to fix") == findings["check"].nunique()  # said once per issue, not once per sample
+    assert html.count("<span class='page'>page") == len(findings)
     sheet = openpyxl.load_workbook(io.BytesIO(build_excel(record, findings, kin)))["Findings"]
     headers = [c.value for c in sheet[1]]
     assert "Page" in headers and "How to fix" in headers

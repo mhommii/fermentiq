@@ -16,12 +16,14 @@ import streamlit as st
 from . import about, live_charts, markup, webview
 from .charts import NO_CHART, charts_for
 from .checks import run_checks
-from .exports import build_chart_zip, build_excel, build_pdf
+from .exports import build_chart_zip, build_excel
+from .guidance import ISSUE_NAMES
 from .hero import hero_html, picture_facts
-from .html_report import ISSUE_NAMES, SEVERITY_LABELS, build_html_report, run_title
-from .kinetics import MIN_SAMPLES, analyze
+from .html_report import build_html_report
+from .kinetics import analyze
 from .parse_record import RecordError
-from .report import md_escape, ph_comparison, run_id, run_minutes
+from .pdf_report import build_pdf
+from .report import SEVERITY_LABELS, chart_texts, headline, md_escape, run_id
 from .safe_parse import MAX_PAGES, UNREADABLE, UploadRejected, parse_upload
 from .settings import GRAM_TYPES, AnalysisSettings
 from .style import DEFAULT_THEME, THEMES
@@ -166,7 +168,7 @@ def landing_page(code_stamp):
     if SAMPLE_PDF.exists():
         try:
             frame, found = sample_results(code_stamp)
-            slot.iframe(frame, height="content")
+            slot.iframe(frame, height="content", alt="The sample record and its review")
         except Exception:  # the picture is decoration: the page works without it
             pass
     st.html(webview.checks_index(found))
@@ -274,10 +276,9 @@ def show_problem(name, reason):
 
 def show_review(key, name, settings, result):
     record, findings, kin = result["record"], result["findings"], result["kin"]
-    df = kin["table"]
     changed = any(state[f"set_{field}"] != getattr(DEFAULTS, field) for field in EDITABLE)
     with st.container(horizontal=True, vertical_alignment="top", key="review_top"):
-        st.html(webview.report_title(run_title(record, kin), name, len(df), run_minutes(df)), width="stretch")
+        st.html(webview.report_title(headline(record, kin), name), width="stretch")
         with st.container(horizontal=True, width="content", key="actions"):
             with st.popover("Download", icon=":material/download:", type="primary"):
                 download_menu(result)
@@ -291,7 +292,7 @@ def show_review(key, name, settings, result):
         findings_panel(findings)
     with record_tab:
         record_panel(key, record, findings)
-    questions_tab.html(webview.questions(findings, df))
+    questions_tab.html(webview.questions(findings, kin["table"]))
     with growth_tab:
         growth_panel(findings, kin)
     with process_tab:
@@ -299,7 +300,7 @@ def show_review(key, name, settings, result):
     with report_tab:  # last, because its charts take the longest to draw
         st.caption(f"This is the report you download, in the {THEMES[state.theme].label} look. "
                    "You can change the look under Download.")
-        st.iframe(full_report(key, settings, result), height="content")
+        st.iframe(full_report(key, settings, result), height="content", alt="The report")
 
 
 def full_report(key, settings, result):
@@ -358,9 +359,9 @@ def record_panel(key, record, findings):
     st.html(markup.record_page(record, findings, page))
 
 
-def chart_panel(column, title, name, kin, note, alt):
+def chart_panel(column, name, kin):
     """One on-screen chart under its title, or why there is none. name: as in charts.ALL_CHARTS."""
-    drawn = name in charts_for(kin)
+    drawn, (title, note, alt) = name in charts_for(kin), chart_texts(kin)[name]
     column.html(f"<div class='fq fq-chart'><h2>{title}</h2>"
                 f"<p class='fq-key'>{note if drawn else NO_CHART[name]}</p></div>")
     if drawn:
@@ -368,20 +369,11 @@ def chart_panel(column, title, name, kin, note, alt):
 
 
 def growth_panel(findings, kin):
-    mu, fit = kin["mu_max"], kin["logistic"]
-    hollow = ("" if (kin["table"]["od_flag"] == "").all() else " Hollow dots were read too close to the instrument's "
-              "limit" + (", so they are left out." if fit else " and are probably too low."))
     a, b = st.columns(2, gap="large")
-    chart_panel(a, "Growth curve", "growth_curve", kin,
-                f"OD600 over time{', with the logistic fit' if fit else ''}.{hollow}",
-                "OD600 over time" + " with the logistic fit" * bool(fit))
+    chart_panel(a, "growth_curve", kin)
     drawn = "specific_growth_rate" in charts_for(kin)  # without it, the first panel has said why
     if drawn:
-        chart_panel(b, "Where the growth rate comes from", "specific_growth_rate", kin,
-                    "On a log scale, exponential growth is a straight line. "
-                    + ("Its steepest stretch gives μmax." if mu else
-                       f"No stretch of {MIN_SAMPLES} or more samples is straight and steep enough to give μmax."),
-                    "ln OD600 over time" + " with the line that gives the growth rate" * bool(mu))
+        chart_panel(b, "specific_growth_rate", kin)
     (a if drawn else b).html(webview.observations(findings, kin))
     if len(kin["rates"]):
         b.html(webview.rates_table(kin["rates"]))
@@ -390,8 +382,5 @@ def growth_panel(findings, kin):
 
 def process_panel(kin):
     a, b = st.columns(2, gap="large")
-    chart_panel(a, "pH during the run", "ph", kin, ph_comparison(kin["table"]),
-                "pH from the bioreactor probe and the bench meter over time")
-    chart_panel(b, "Pellet weight against OD600", "pellet_vs_od", kin,
-                "If the pellets measured cells, the dots would climb from left to right.",
-                "Wet pellet weight against OD600 for each sample")
+    chart_panel(a, "ph", kin)
+    chart_panel(b, "pellet_vs_od", kin)

@@ -3,18 +3,20 @@
 import io
 import re
 import zipfile
+from copy import deepcopy
 from html.parser import HTMLParser
 from pathlib import Path
 
 import pytest
 
 from fermentiq import live_charts, markup, webview
+from fermentiq.about import GITHUB_URL, LINKEDIN_URL
 from fermentiq.checks import run_checks
 from fermentiq.exports import build_chart_zip, build_excel, build_pdf
-from fermentiq.html_report import build_html_report, run_title
+from fermentiq.html_report import TELLS_ITS_HEIGHT, build_html_report
 from fermentiq.kinetics import analyze
 from fermentiq.parse_record import parse_record, read_values
-from fermentiq.report import md_escape, run_id
+from fermentiq.report import headline, md_escape, run_id, run_title
 from fermentiq.settings import AnalysisSettings
 
 SAMPLE = Path(__file__).resolve().parents[1] / "samples" / "sample_batch_record.pdf"
@@ -45,10 +47,38 @@ def hostile():
     return record, run_checks(record, settings), analyze(record, settings)
 
 
-def test_html_report_escapes_everything(hostile):
-    html = build_html_report(*hostile)
-    assert "<script>alert" not in html
-    assert "&lt;script&gt;alert" in html  # the text is still shown, just harmless
+def test_the_web_report_shows_record_text_as_text(hostile):
+    record, findings, kin = hostile
+    attack = f"1.5'\"><img src=x onerror=alert(1)><a href='javascript:x'></style></title>{SCRIPT}"
+    record = deepcopy(record)
+    record.source = f"{attack.replace('/', '')}.pdf"
+    findings = findings.astype({"recorded": str, "expected": str, "sample": str, "page": str})
+    findings[["recorded", "expected", "message", "sample", "page"]] = attack
+    html = build_html_report(record, findings, kin)
+    page = Page(html)
+    assert page.text.count(attack) >= 4 * len(findings)  # the text is still shown, just harmless
+    assert page.tags <= {"html", "head", "meta", "title", "style", "body", "main", "header", "footer", "section",
+                         "article", "div", "figure", "h1", "h2", "h3", "p", "ol", "ul", "li", "dl", "dt", "dd",
+                         "span", "b", "i", "a", "img", "table", "thead", "tbody", "tr", "th", "td"}
+    assert page.attributes <= {"lang", "charset", "http-equiv", "name", "content", "class", "scope", "tabindex", "role",
+                               "aria-label", "src", "alt", "href", "target", "rel"}
+    for picture in re.findall("<img.*?>", html):
+        assert re.fullmatch(r"<img src='data:image/png;base64,[\w+/=]+' alt='[^'<>]*'>", picture)
+    assert set(re.findall("<a [^>]*>", html)) == {
+        f"<a href='{url}' target='_blank' rel='noopener noreferrer'>" for url in (GITHUB_URL, LINKEDIN_URL)}
+
+
+def test_the_web_report_needs_nothing_from_outside_and_may_not_ask_for_it():
+    record = parse_record(SAMPLE)
+    html = build_html_report(record, run_checks(record), analyze(record))
+    policy = re.search('<meta http-equiv="Content-Security-Policy" content="(.*?)">', html)
+    rules = dict(rule.split(" ", 1) for rule in policy[1].split("; "))
+    assert rules.pop("script-src") == f"'{TELLS_ITS_HEIGHT}'"  # one script of Streamlit, and no other can run
+    assert rules == {"default-src": "'none'", "img-src": "data:", "font-src": "data:", "style-src": "'unsafe-inline'",
+                     "base-uri": "'none'", "form-action": "'none'"}
+    assert policy.start() < html.index("<style>") < html.index("<body>")  # a rule holds for what comes after it
+    assert set(re.findall(r"url\((data:font/woff2;base64,)", html)) and "url(h" not in html and "@import" not in html
+    assert len(re.findall(r"url\(", html)) == len(re.findall(r"url\(data:font/woff2;base64,", html)) == 9
 
 
 def test_excel_never_contains_formulas(hostile):
@@ -103,8 +133,8 @@ def test_page_pieces_show_record_text_as_text(hostile):
     findings = findings.astype({"sample": str, "page": str})
     findings[["recorded", "expected", "message", "sample", "page"]] = attack
     pieces = {
-        "title": webview.report_title([attack] * 4, attack, 9, 362),
-        "real title": webview.report_title(run_title(record, kin), SCRIPT, 9, 362),
+        "title": webview.report_title([attack] * 3, attack),
+        "real title": webview.report_title(headline(record, kin), SCRIPT),
         "problem": webview.problem_title(attack),
         "questions": webview.questions(findings, kin["table"]),
         **{group: webview.findings_list(findings, group) for group in ("Severity", "Page", "Sample")},

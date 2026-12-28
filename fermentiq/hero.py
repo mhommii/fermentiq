@@ -12,7 +12,7 @@ from string import Template
 import numpy as np
 
 from .checks import is_correction, page_span
-from .html_report import ISSUE_NAMES
+from .guidance import ISSUE_NAMES
 from .kinetics import logistic
 from .report import verdict
 

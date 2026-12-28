@@ -3,7 +3,11 @@
 import tomllib
 from pathlib import Path
 
+import pytest
+
+from fermentiq.exports import SEVERITY_COLORS
 from fermentiq.hero import TEMPLATE
+from fermentiq.live_charts import PAGE
 from fermentiq.style import THEMES
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -28,7 +32,7 @@ def test_app_is_dark_like_the_landing_picture():
 
 def test_app_uses_the_modern_report_palette():
     modern = THEMES["modern"]
-    assert THEME["backgroundColor"] == modern.page
+    assert THEME["backgroundColor"] == PAGE
     assert THEME["secondaryBackgroundColor"] == modern.surface
     assert THEME["textColor"] == modern.ink
 
@@ -37,6 +41,20 @@ def test_text_and_open_tabs_are_readable():
     for color in (THEME["textColor"], THEME["primaryColor"], THEME["linkColor"]):  # primary: open tab, chosen filter
         for behind in (THEME["backgroundColor"], THEME["secondaryBackgroundColor"]):
             assert contrast(color, behind) >= 4.5
+
+
+@pytest.mark.parametrize("look", THEMES.values(), ids=THEMES.keys())
+def test_every_look_of_the_report_is_readable(look):
+    for color in (look.ink, look.ink_secondary, look.pen):
+        assert contrast(color, look.surface) >= 4.5, color
+    for color in (look.paper_ink, look.paper_pen):
+        assert contrast(color, look.paper) >= 4.5, color
+    for color in (*look.status.values(), look.muted):  # marks, boxes to tick and lines to sign on: 3 is the least
+        assert contrast(color, look.surface) >= 3, color
+
+
+def test_the_severities_in_the_excel_file_are_readable():
+    assert all(contrast(f"#{color}", "#ffffff") >= 4.5 for color in SEVERITY_COLORS.values())
 
 
 def test_fonts_are_served_by_the_app():

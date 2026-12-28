@@ -1,14 +1,16 @@
 """The charts in the reports: they draw the computed numbers, and nothing that isn't one."""
 
+import re
+
 import matplotlib.pyplot as plt
 import numpy as np
 import pytest
 
 from edited_record import edited_record, with_od600
-from fermentiq.charts import ALL_CHARTS, charts_for
+from fermentiq.charts import ALL_CHARTS, NO_CHART, chart_panels, charts_for
 from fermentiq.kinetics import analyze
-from fermentiq.style import get_theme
-from test_growth_that_holds_up import CASES
+from fermentiq.style import CHART_SIZE_IN_REPORT, THEMES, get_theme, rc_params
+from test_growth_that_holds_up import CASES, review
 
 
 @pytest.fixture
@@ -89,3 +91,51 @@ def test_charts_of_one_sample_have_room_and_no_invented_numbers(draw):
         assert not any("nan" in text for text in texts(ax))
     ax, _, _ = draw("pellet_vs_od", *CASES["one sample"])
     assert "Wet pellet from 1 mL culture, recomputed from tube weights" in texts(ax)  # no correlation
+
+
+@pytest.mark.parametrize("in_report", [True, False])
+@pytest.mark.parametrize("name", [name for name in CASES if "pellet_vs_od" in charts_for(review(name)[2])])
+def test_the_number_of_a_sample_covers_no_dot_and_no_other_number(name, in_report):
+    kin = review(name)[2]
+    with plt.rc_context(rc_params("classic", in_report)):
+        fig = ALL_CHARTS["pellet_vs_od"].__wrapped__(kin, get_theme(None), in_report)
+        fig.canvas.draw()
+        ax = fig.axes[0]
+        dots, reach = ax.transData.transform(ax.lines[0].get_xydata()), 3 * fig.dpi / 72
+        numbers = [text.get_window_extent() for text in ax.texts if re.fullmatch(r"S\d+", text.get_text())]
+        assert len(numbers) == len(dots)
+        for i, box in enumerate(numbers):
+            assert not any(box.x0 - reach < x < box.x1 + reach and box.y0 < y < box.y1 for x, y in dots), i
+            assert not any(box.overlaps(other) for other in numbers[i + 1:]), i
+            assert box.x0 >= 0 and box.x1 <= fig.bbox.x1  # and it stands on the picture
+        plt.close(fig)
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_a_small_chart_leaves_its_title_and_its_note_to_the_report(name):
+    kin = review(name)[2]
+    drawn = charts_for(kin)
+    panels = chart_panels(kin)
+    assert [plot for *_, plot in panels if plot] == list(drawn.values())
+    for title, note, description, plot in panels:
+        assert title and description and note.endswith(".")
+        assert (plot is None) == (note in NO_CHART.values())
+    assert len({note for _, note, _, _ in panels}) == len(panels)  # a reason is given once
+    for chart, plot in drawn.items():
+        with plt.rc_context(rc_params("classic", in_report=True)):
+            fig = plot.__wrapped__(kin, get_theme(None), True)
+            assert tuple(fig.get_size_inches()) == CHART_SIZE_IN_REPORT
+            assert not fig.axes[0].get_title(loc="left") and fig.legends and not fig.axes[0].get_legend()
+            fig.canvas.draw()
+            legend = fig.legends[0].get_window_extent()
+            assert legend.x0 >= 0 and legend.x1 <= fig.bbox.x1 + 1, chart  # the key isn't cut off
+            assert legend.y0 >= fig.axes[0].get_window_extent().y1 - 1  # and covers no dot
+            plt.close(fig)
+
+
+def test_every_look_draws_the_same_numbers():
+    kin = review("sample")[2]
+    for name, plot in charts_for(kin).items():
+        lines = [[line.get_xydata() for line in plot.__wrapped__(kin, theme, True).axes[0].lines] for theme in THEMES.values()]
+        assert all(np.array_equal(a, b, equal_nan=True) for look in lines[1:] for a, b in zip(lines[0], look, strict=True)), name
+        plt.close("all")

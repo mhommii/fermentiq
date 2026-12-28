@@ -1,4 +1,4 @@
-"""Shared report text: run ids, the key figures, plain-language observations and questions for review."""
+"""The words the page, the reports and the data share: titles, key figures, observations, questions, chart texts."""
 
 import re
 from datetime import datetime
@@ -6,6 +6,16 @@ from math import isnan, nan
 
 from .checks import page_span
 from .kinetics import MIN_SAMPLES
+
+SEVERITY_LABELS = {"critical": "Critical", "major": "Major", "minor": "Minor"}
+# What each one means, in the words shown to readers. A record with nothing worse than major gets "Pass with comments".
+SEVERITY_MEANINGS = {"critical": "a recorded number is wrong", "major": "a gap a reviewer would ask you to correct",
+                     "minor": "a style issue to fix next time"}
+# Checks whose "recorded" text is quoted from the form, so it is shown like an entry on paper. The others describe one.
+QUOTED = {"missing_reading", "pellet_calc", "pellet_negative", "copied_value", "gram_inconsistent",
+          "od_not_diluted", "od_near_saturation", "od_corrected_missing", "od_corrected_calc", "od_corrected_na",
+          "time_vs_clock", "temp_deviation", "initials_missing", "self_verified", "initials_unknown", "date_format",
+          "units_in_value", "inconsistent_terms"}
 
 # Every ASCII punctuation mark can be backslash-escaped in Markdown; escaping all of them also stops
 # Streamlit's own syntax (:red[...], :material/...:, $math$) and links or remote images ![](url).
@@ -25,7 +35,19 @@ def number(value, digits):
     return "–" if isnan(value) else f"{value:.{digits}f}".replace("-", "−")
 
 
-SEVERITIES = ["critical", "major", "minor"]
+def sample_short(sample):
+    """'1, 2, 3, 5' -> 'S1–S3, S5'; run-wide findings -> 'Run', the first page -> 'Record'."""
+    text = str(sample)
+    if not re.fullmatch(r"\d+(, \d+)*", text):
+        return {"all": "Run", "-": "Record"}.get(text, text)
+    return samples_text(text.split(", "))
+
+
+def pages(text):
+    text = str(text)
+    return f"page{'' if text.isdigit() else 's'} {text}"
+
+
 PH_DROP = 0.5  # a larger fall in pH during the run may have slowed growth
 
 # Overall verdict shown at the top of every report: label and the severity whose color it uses.
@@ -43,7 +65,7 @@ def verdict(findings):
     no findings -> Pass. Returns (key, label, color severity or None, one-sentence reason).
     """
     counts = findings["severity"].value_counts()
-    n = {k: int(counts.get(k, 0)) for k in SEVERITIES}
+    n = {key: int(counts.get(key, 0)) for key in SEVERITY_LABELS}
     summary = f"{n['critical']} critical, {n['major']} major and {n['minor']} minor findings."
     if n["critical"]:
         key, reason = "needs_review", "Resolve the critical findings before this record is accepted."
@@ -59,6 +81,38 @@ def run_date(record):
     """The first date that is filled in, as it is written on the form ('' if there is none)."""
     dates = [date for table in (record.process, record.od) for date in table.loc[table["used"], "raw_date"] if date]
     return dates[0] if dates else ""
+
+
+def run_title(record, kin):
+    """What a title is made of: ('E. coli', 'BioFlo 120 BIOREACTOR', 'Group A', '02 Oct 2026')."""
+    date = run_date(record)
+    try:
+        date = datetime.strptime(date, "%d/%m/%y").strftime("%d %b %Y")
+    except ValueError:
+        pass
+    organism = kin["settings"].organism_for(record)
+    return organism, record.header.get("equipment", ""), record.header.get("group_id", ""), date
+
+
+def headline(record, kin):
+    """The title of a review and the sentence below it: its first words, the species, are for italics.
+
+    For example 'Group A, 02 Oct 2026', 'E. coli', ' in a BioFlo 120 Bioreactor, 9 samples over 362 minutes.'
+    A part that the record doesn't have is left out.
+    """
+    organism, equipment, group, date = run_title(record, kin)
+    species, rest = re.match(r"([A-Z](?:\.|[a-z]+) [a-z]+|)(.*)", organism or "Run", re.S).groups()
+    equipment = " ".join(word.capitalize() if word.isupper() and len(word) > 4 else word for word in equipment.split())
+    return (", ".join(part for part in (group, date) if part) or "Batch record", species,
+            rest + (f" in a {equipment}" if equipment else "") + f", {run_size(kin['table'])}.")
+
+
+def checked_on():
+    """Now, with the time zone: the website's server is in another one than most readers."""
+    return f"{datetime.now().astimezone():%d %b %Y, %H:%M\u00a0%Z}"
+
+
+SIGN_HERE = "Corrections made by, date", "Reviewed by, date"  # under the two lines at the end of a printed report
 
 
 def run_id(record):
@@ -89,7 +143,7 @@ def run_minutes(df):
 
 def run_size(df):
     minutes = run_minutes(df)
-    return f"{len(df)} sample{'s' * (len(df) != 1)}" + ("" if isnan(minutes) else f" · {minutes:.0f} min run")
+    return f"{len(df)} sample{'s' * (len(df) != 1)}" + ("" if isnan(minutes) else f" over {minutes:.0f} minutes")
 
 
 def no_growth_rate(kin):
@@ -109,8 +163,11 @@ def still_growing(kin):
             and readings.iloc[-1] == kin["table"]["od600"].max())
 
 
+KEY_FIGURES = "Growth rate, μmax", "Doubling time", "Maximum OD600"
+
+
 def key_figures(kin):
-    """(value, note) of the growth rate, the doubling time and the maximum OD600: a dash and the reason if none."""
+    """(value, note) of each of the KEY_FIGURES: a dash and the reason if there is none."""
     df, mu, fit = kin["table"], kin["mu_max"], kin["logistic"]
     rate, doubling = ("–", no_growth_rate(kin)[0]), ("–", "needs a growth rate")
     if mu:
@@ -135,6 +192,18 @@ def sample_note(row):
     note = "; ".join(filter(None, (row["left_out"] and f"left out: {row['left_out']}", row["od_flag"],
                                    row["time_note"])))
     return note[:1].upper() + note[1:]
+
+
+SAMPLE_COLUMNS = [("Sample", False), ("Time (min)", True), ("OD600", True), ("pH probe", True), ("pH meter", True),
+                  ("Wet pellet (mg)", True), ("Note", False)]  # (name, right-aligned?)
+SAMPLE_BASIS = "Times come from the clock times. OD600 is the dilution-corrected value where a sample was diluted."
+
+
+def sample_rows(df):
+    """The text of each cell of the sample table."""
+    return [(f"S{row['sample']}", number(row["t_min"], 0), number(row["od600"], 3), number(row["ph_probe"], 2),
+             number(row["ph_meter"], 2), number(row["pellet_recomputed_g"] * 1000, 1), sample_note(row))
+            for _, row in df.iterrows()]
 
 
 def ph_comparison(df):
@@ -219,3 +288,34 @@ def questions_for_review(findings, df):
     if unknown:
         questions.append(f"Who do these initials belong to (not on the member list): {unknown}?")
     return "\n".join(f"{i}. {q}" for i, q in enumerate(questions, 1)) or "None. No open questions."
+
+
+# ---------- charts, in words ----------
+
+def pellet_correlation(kin):
+    """How closely the pellet weights follow OD600 (1 is perfect). NaN with fewer than three samples."""
+    df = kin["table"].dropna(subset=["ln_od", "pellet_recomputed_g"])
+    return df["od600"].corr(df["pellet_recomputed_g"]) if len(df) > 2 else nan
+
+
+def chart_texts(kin):
+    """What is said about each of charts.ALL_CHARTS: its title, what it shows, and a description for screen readers."""
+    df, mu, fit, r = kin["table"], kin["mu_max"], kin["logistic"], pellet_correlation(kin)
+    hollow = df.loc[(df["od_flag"] != "") & (df["left_out"] == ""), "sample"]
+    near_limit = (f" Hollow dots ({samples_text(hollow)}) are too close to the instrument's limit"
+                  + (" to be used." if fit else " and probably too low.")) if len(hollow) else ""
+    return {
+        "growth_curve": ("Growth curve", f"OD600 over time{', with the logistic fit' if fit else ''}.{near_limit}",
+                         "OD600 over time" + " with the logistic fit" * bool(fit)),
+        "specific_growth_rate": (
+            "Where the growth rate comes from", "On a log scale, exponential growth is a straight line. "
+            + ("Its steepest stretch gives μmax." if mu else
+               f"No stretch of {MIN_SAMPLES} or more samples is straight and steep enough to give μmax."),
+            "ln OD600 over time" + " with the line that gives the growth rate" * bool(mu)),
+        "ph": ("pH during the run", ph_comparison(df), "pH from the bioreactor probe and the bench meter over time"),
+        "pellet_vs_od": ("Pellet weight against OD600",
+                         f"Wet pellet from {kin['settings'].pellet_volume_ml:g} mL of culture. If it measured cells, "
+                         "the dots would climb from left to right"
+                         + ("." if isnan(r) else f" (correlation r = {number(r, 2)})."),
+                         "Wet pellet weight against OD600 for each sample"),
+    }

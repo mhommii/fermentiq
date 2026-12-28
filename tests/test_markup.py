@@ -9,7 +9,7 @@ import pytest
 from edited_record import edited_record
 from fermentiq import markup
 from fermentiq.checks import form_tables, run_checks, used
-from fermentiq.html_report import ISSUE_NAMES
+from fermentiq.guidance import ISSUE_NAMES
 from test_growth_that_holds_up import CASES
 
 UNUSUAL = CASES | {
