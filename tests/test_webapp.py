@@ -17,6 +17,8 @@ from fermentiq.html_report import ISSUE_NAMES, build_html_report
 from fermentiq.kinetics import analyze
 from fermentiq.parse_record import parse_record
 
+from edited_record import edited_pdf, edited_record
+from test_growth_that_holds_up import CASES
 from test_hostile_input import ADDRESSES, BECOMES_A_LINK
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -195,8 +197,9 @@ def test_record_with_nothing_to_flag_passes(app, record, monkeypatch):
 
 @pytest.mark.parametrize("table, columns, note", [
     ("process", ["ph_meter"], "No sample has a reading from both the probe and the bench meter."),
-    ("process", ["ph_meter", "ph_probe"], "No sample has a reading from both the probe and the bench meter."),
-    ("pellets", ["tube_g", "tube_pellet_g", "pellet_g"], "No pellet weight can be worked out from this record.")])
+    ("process", ["ph_meter", "ph_probe"], "No pH chart: no sample has both a time and a pH reading."),
+    ("pellets", ["tube_g", "tube_pellet_g", "pellet_g"], "No pellet chart: no sample has both an OD600 reading and a "
+                                                         "pellet weight that can be worked out.")])
 def test_a_record_without_these_readings_still_opens(app, record, table, columns, note):
     bare = deepcopy(record)
     getattr(bare, table)[columns] = float("nan")
@@ -204,6 +207,52 @@ def test_a_record_without_these_readings_still_opens(app, record, table, columns
     assert note in page(app)
     report = re.sub(r"base64,[^']*", "", app.session_state["reports"]["sample"][1])
     assert "nan" not in re.findall(r"\w+", page(app) + report)
+
+
+@pytest.mark.parametrize("name, figures, charts", [
+    ("flat", ("– no steady growth", "– needs a growth rate", "0.20 highest reading"), 4),
+    ("still growing", ("0.63 h⁻¹ S2–S4, R² 0.998", "66 min ln 2 ÷ μmax", "1.87 highest reading, still growing"), 4),
+    ("one sample", ("– too few usable samples", "– needs a growth rate", "0.17 highest reading"), 4),
+    ("no OD600 page", ("– too few usable samples", "– needs a growth rate", "– no OD600 reading"), 1),
+    ("only pellets", ("– too few usable samples", "– needs a growth rate", "– no OD600 reading"), 0)])
+def test_the_findings_are_shown_whatever_the_growth_results_are(app, name, figures, charts):
+    record = edited_record(*CASES[name])
+    findings = run_checks(record)
+    open_sample(app, record)
+    panel = re.search(r"<dl class='fq-figures'>(.*?)</dl>", page(app))[1]
+    values = re.findall(r"<dd class='value'>(.*?)</dd><dd class='note'>(.*?)</dd>", panel)
+    assert [f"{value} {note}" for value, note in values] == list(figures)
+    assert page(app).count("<li><span class='who'>") == findings["severity"].isin(["critical", "major"]).sum() > 0
+    assert len(app.get("vega_lite_chart")) == charts
+    images = next(button.proto for button in app.get("download_button") if button.proto.label == "Charts (images)")
+    assert images.disabled == (charts == 0)
+    assert page(app).count("No growth chart: ") == (charts < 2)  # said once, not under both headings
+    assert ("Its steepest stretch gives μmax." in page(app)) == (name == "still growing")
+    assert ("Growth rate between samples" in page(app)) == (name in ("flat", "still growing"))
+
+
+@pytest.mark.parametrize("name, hollow", [
+    ("sample", "Hollow dots were read too close to the instrument's limit, so they are left out."),
+    ("never diluted", "Hollow dots were read too close to the instrument's limit and are probably too low."),
+    ("flat", "")])
+def test_hollow_dots_are_explained(app, name, hollow):
+    open_sample(app, edited_record(*CASES[name]))
+    assert hollow in page(app) and ("Hollow dots" in page(app)) == bool(hollow)
+
+
+@pytest.mark.parametrize("name, below_the_curve", [("sample", True), ("flat", True), ("no OD600 page", False)])
+def test_where_the_observations_stand(app, name, below_the_curve):
+    """Without a growth chart they take the empty place beside the reason."""
+    open_sample(app, edited_record(*CASES[name]))
+    column = next(column for column in app.columns if any("What the run shows" in block.value for block in column.html))
+    assert any("Growth curve</h2>" in block.value for block in column.html) == below_the_curve
+
+
+def test_a_file_without_od600_readings_is_reviewed(app):
+    """The whole way from a real PDF: until December 2026 this gave "The file couldn't be read"."""
+    upload(app, ("no od.pdf", edited_pdf(*CASES["no OD600 page"])))
+    assert not app.error and "Needs review" in page(app)
+    assert "this record has none" in page(app) and "Missing or unclear reading" in page(app)
 
 
 def test_files_with_the_same_name_can_both_be_opened(app):

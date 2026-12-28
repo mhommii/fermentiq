@@ -9,17 +9,18 @@ Two looks carry meaning on every page:
 
 import re
 from html import escape
+from math import isnan
 
-from .checks import CHECK_TABLES, is_correction, page_span
+from .checks import CHECK_TABLES, is_correction
 from .guidance import how_to_fix
 from .html_report import ISSUE_NAMES, SEVERITY_LABELS
-from .report import interpretation, number, questions_for_review, verdict
+from .report import interpretation, key_figures, number, questions_for_review, sample_note, samples_text, verdict
 
 # Checks whose "recorded" text is copied from the record. The others describe what was found ("nothing selected").
-QUOTED = {"missing_reading", "pellet_calc", "pellet_negative", "copied_value", "gram_inconsistent", "od_not_diluted", "od_near_saturation",
-          "od_corrected_missing", "od_corrected_calc", "od_corrected_na", "time_vs_clock", "temp_deviation",
-          "initials_missing", "self_verified", "initials_unknown", "date_format", "units_in_value",
-          "inconsistent_terms"}
+QUOTED = {"missing_reading", "pellet_calc", "pellet_negative", "copied_value", "gram_inconsistent",
+          "od_not_diluted", "od_near_saturation", "od_corrected_missing", "od_corrected_calc", "od_corrected_na",
+          "time_vs_clock", "temp_deviation", "initials_missing", "self_verified", "initials_unknown", "date_format",
+          "units_in_value", "inconsistent_terms"}
 
 STYLE = """<style>
 :root { --fq-paper: #f4f3ef; --fq-paper-ink: #1b2430; --fq-pen: #2456d6; --fq-mint: #3ee6b0; --fq-ink: #e6edf5;
@@ -152,7 +153,7 @@ def sample_short(sample):
     text = str(sample)
     if not re.fullmatch(r"\d+(, \d+)*", text):
         return {"all": "Run", "-": "Record"}.get(text, text)
-    return re.sub(r"\d+", lambda number: f"S{number[0]}", page_span(text.split(", ")))
+    return samples_text(text.split(", "))
 
 
 def pages(text):
@@ -169,12 +170,13 @@ def species(name):
 
 
 def report_title(title, file_name, samples, minutes):
-    """title: (organism, equipment, group, run date), from html_report.run_title."""
+    """title: (organism, equipment, group, run date), from html_report.run_title. minutes: NaN if not known."""
     organism, equipment, group, run_date = title
     equipment = " ".join(w.capitalize() if w.isupper() and len(w) > 4 else w for w in equipment.split())
     heading = ", ".join(part for part in (group, run_date) if part) or "Batch record"
-    return (f"<div class='fq fq-title'><h1>{e(heading)}</h1><p>{species(organism)} in a {e(equipment)}, "
-            f"{samples} samples over {minutes:.0f} minutes. File: {e(file_name)}</p></div>")
+    size = f"{samples} sample{'s' * (samples != 1)}" + ("" if isnan(minutes) else f" over {minutes:.0f} minutes")
+    run = species(organism) + (f" in a {e(equipment)}" if equipment else "")
+    return f"<div class='fq fq-title'><h1>{e(heading)}</h1><p>{run}, {size}. File: {e(file_name)}</p></div>"
 
 
 def problem_title(file_name):
@@ -183,15 +185,10 @@ def problem_title(file_name):
 
 def result_panel(findings, kin):
     """The overall verdict and the three key numbers."""
-    mu, fit = kin["mu_max"], kin["logistic"]
     _, label, severity, reason = verdict(findings)
-    figures = [
-        ("Growth rate, μmax", f"{mu['mu_max_per_h']:.2f} h⁻¹",
-         f"S{mu['first_sample']}–S{mu['last_sample']}, R² {mu['r2']:.3f}"),
-        ("Doubling time", f"{mu['doubling_time_min']:.0f} min", "ln 2 ÷ μmax"),
-        ("Maximum OD600", f"{fit['K_od']:.2f}", f"logistic fit, R² {fit['r2']:.3f}")]
+    names = ("Growth rate, μmax", "Doubling time", "Maximum OD600")
     cells = "".join(f"<div><dt>{name}</dt><dd class='value'>{value}</dd><dd class='note'>{note}</dd></div>"
-                    for name, value, note in figures)
+                    for name, (value, note) in zip(names, key_figures(kin)))
     return (f"<section class='fq fq-result'><div><h2 class='fq-call'>{mark(severity)}{e(label)}</h2>"
             f"<p>{e(reason)}</p></div><dl class='fq-figures'>{cells}</dl></section>")
 
@@ -283,7 +280,7 @@ def sample_table(df):
              ("Wet pellet (mg)", True), ("Note", False)]
     return _table("Sample data", heads, [
         (f"S{r['sample']}", number(r["t_min"], 0), number(r["od600"], 3), number(r["ph_probe"], 2),
-         number(r["ph_meter"], 2), number(r["pellet_recomputed_g"] * 1000, 1), r["od_flag"].capitalize())
+         number(r["ph_meter"], 2), number(r["pellet_recomputed_g"] * 1000, 1), sample_note(r))
         for _, r in df.iterrows()])
 
 
@@ -291,7 +288,7 @@ def rates_table(rates):
     heads = [("Interval", False), ("μ (h⁻¹)", True), ("pH at end", True), ("Phase", False)]
     return _table("Growth rate between samples", heads, [
         (f"S{r['from_sample']} to S{r['to_sample']}", number(r["mu_per_h"], 2), number(r["ph_probe_end"], 2),
-         r["phase"].capitalize()) for _, r in rates.iterrows()])
+         r["phase"].capitalize() or "–") for _, r in rates.iterrows()])
 
 
 # ---------- landing page ----------

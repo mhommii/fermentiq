@@ -36,8 +36,9 @@ def hostile():
     for column in ("operator", "verifier", "raw"):
         sig[column] = [FORMULA if i % 2 else SCRIPT for i in range(len(sig))]
     for sample, text in ((1, SCRIPT), (2, FORMULA)):  # where a reading should be: quoted by the findings
-        for table, field in ((record.process, "raw_temp_c"), (record.process, "raw_notes"), (record.pellets, "raw_streak"),
-                             (record.pellets, "raw_gram_observations"), (record.od, "raw_notes")):
+        for table, field in ((record.process, "raw_date"), (record.process, "raw_temp_c"), (record.process, "raw_notes"),
+                             (record.pellets, "raw_streak"), (record.pellets, "raw_gram_observations"),
+                             (record.od, "raw_date"), (record.od, "raw_notes")):
             table.loc[table["sample"] == sample, field] = text
     record = read_values(record)
     settings = AnalysisSettings(organism=SCRIPT)
@@ -55,6 +56,12 @@ def test_excel_never_contains_formulas(hostile):
     sheets = "".join(workbook.read(n).decode() for n in workbook.namelist() if n.startswith("xl/worksheets/"))
     assert "<f>" not in sheets  # no cell is stored as a formula
     assert "=HYPERLINK" in sheets  # the text itself is kept
+
+
+def test_the_run_date_is_a_safe_title_and_file_name(hostile):
+    record, _, kin = hostile
+    assert run_title(record, kin)[3] == SCRIPT  # the date as it stands on the form
+    assert set(run_id(record)) <= set("abcdefghijklmnopqrstuvwxyz0123456789_-")
 
 
 def test_pdf_and_charts_still_build(hostile):

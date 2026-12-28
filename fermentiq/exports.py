@@ -14,10 +14,11 @@ from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.styles import Font
 
 from . import about
-from .charts import ALL_CHARTS, render_png
+from .charts import NO_CHART, charts_for, render_png
 from .guidance import how_to_fix
-from .html_report import ISSUE_NAMES, SEVERITY_LABELS, run_title, sample_label
-from .report import interpretation, number, questions_for_review, verdict
+from .html_report import ISSUE_NAMES, SEVERITY_LABELS, run_title, sample_label, subtitle
+from .report import (interpretation, key_figures, no_growth_rate, number, questions_for_review, run_minutes, sample_note,
+                     verdict)
 from .style import get_theme
 
 # fpdf2 warns about characters its font lacks by quoting them, which would put record text in the server log
@@ -82,6 +83,18 @@ class _ReportPDF(FPDF):
         self.multi_cell(0, 4, text, new_x="LMARGIN", new_y="NEXT")
         self.ln(1)
 
+    def charts(self, kin, names):
+        """The charts the record has numbers for, and the reason in place of the others."""
+        drawn = charts_for(kin)
+        for name in names:
+            if name in drawn:
+                self.image(io.BytesIO(render_png(drawn[name], kin, self.t)), w=self.epw)
+                self.ln(2)
+        for reason in dict.fromkeys(NO_CHART[name] for name in names if name not in drawn):
+            self.font(8.5, color=self.t.ink_secondary)
+            self.multi_cell(0, 5, reason, new_x="LMARGIN", new_y="NEXT")
+            self.ln(2)
+
     def table_rows(self, headers, rows, widths, size=8, max_chars=None):
         self.font(size, color=self.t.ink_secondary)
         surface = _rgb(self.t.surface)
@@ -102,15 +115,13 @@ def build_pdf(record, findings, kin, theme=None):
     t = get_theme(theme)
     pdf = _ReportPDF(t)
     pdf.add_page()
-    df, mu, fit = kin["table"], kin["mu_max"], kin["logistic"]
-    organism, equipment, group, run_date = run_title(record, kin)
+    df, fit = kin["table"], kin["logistic"]
 
     # header
     pdf.font(17, bold=True)
     pdf.cell(0, 9, "FermentIQ · Batch Record Review", new_x="LMARGIN", new_y="NEXT")
     pdf.font(9.5, color=t.ink_secondary)
-    pdf.cell(0, 5, f"{organism} growth in {equipment} · {group} · {run_date} · {len(df)} samples · "
-                   f"{df['t_min'].max():.0f} min run", new_x="LMARGIN", new_y="NEXT")
+    pdf.cell(0, 5, subtitle(record, kin), new_x="LMARGIN", new_y="NEXT")
     pdf.font(7.5, color=t.muted)
     pdf.cell(0, 5, f"Source: {Path(record.source).name} · Generated {datetime.now():%d %b %Y, %H:%M} · "
                    f"{t.label} theme", new_x="LMARGIN", new_y="NEXT")
@@ -131,9 +142,8 @@ def build_pdf(record, findings, kin, theme=None):
 
     # summary cards
     counts = findings["severity"].value_counts()
-    cards = [("Max specific growth rate", f"{mu['mu_max_per_h']:.2f} h⁻¹", f"R² {mu['r2']:.3f}"),
-             ("Doubling time", f"{mu['doubling_time_min']:.0f} min", "ln 2 / μmax"),
-             ("Maximum OD600", f"{fit['K_od']:.2f}", f"Logistic fit · R² {fit['r2']:.3f}"),
+    names = ("Max specific growth rate", "Doubling time", "Maximum OD600")
+    cards = [*((name, *figure) for name, figure in zip(names, key_figures(kin))),
              ("Findings", " / ".join(str(counts.get(k, 0)) for k in SEVERITY_LABELS), "critical / major / minor")]
     width, top = (pdf.w - 28 - 9) / 4, pdf.get_y()
     for i, (label, value, sub) in enumerate(cards):
@@ -147,7 +157,7 @@ def build_pdf(record, findings, kin, theme=None):
         pdf.font(14, bold=True)
         pdf.cell(width - 6, 7, value)
         pdf.set_xy(x + 3, top + 15)
-        pdf.font(7, color=t.muted)
+        pdf.font(6.5, color=t.muted)
         pdf.cell(width - 6, 4, sub)
     pdf.set_draw_color(*_rgb(t.grid))
     pdf.set_y(top + 25)
@@ -178,12 +188,10 @@ def build_pdf(record, findings, kin, theme=None):
     # 2 kinetics
     pdf.add_page()
     pdf.section(2, "Growth kinetics")
-    excluded = ", ".join(f"S{s}" for s in fit["excluded_samples"])
+    excluded = ", ".join(f"S{s}" for s in fit["excluded_samples"]) if fit else ""
     pdf.note("Time from clock time. OD600 uses the dilution-corrected value where a sample was diluted."
              + (f" Excluded from fit: {excluded} (read near instrument limit)." if excluded else ""))
-    for name in ("growth_curve", "specific_growth_rate"):
-        pdf.image(io.BytesIO(render_png(ALL_CHARTS[name], kin, t)), w=pdf.epw)
-        pdf.ln(2)
+    pdf.charts(kin, ("growth_curve", "specific_growth_rate"))
     pdf.font(9.5, bold=True)
     pdf.cell(0, 6, "Key observations", new_x="LMARGIN", new_y="NEXT")
     pdf.font(8.5, color=t.ink_secondary)
@@ -198,14 +206,12 @@ def build_pdf(record, findings, kin, theme=None):
     pdf.table_rows(["Sample", "Time (min)", "OD600", "pH probe", "pH meter", "Wet pellet (mg)", "Note"],
                    [[f"S{r['sample']}", number(r["t_min"], 0), number(r["od600"], 3), number(r["ph_probe"], 2),
                      number(r["ph_meter"], 2), number(r["pellet_recomputed_g"] * 1000, 1),
-                     r["od_flag"].capitalize()] for _, r in df.iterrows()],
+                     sample_note(r)] for _, r in df.iterrows()],
                    widths=(14, 20, 18, 18, 18, 26, 40))
 
     # 3 process (images move to a new page by themselves if they don't fit)
     pdf.section(3, "Process and instruments")
-    for name in ("ph", "pellet_vs_od"):
-        pdf.image(io.BytesIO(render_png(ALL_CHARTS[name], kin, t)), w=pdf.epw)
-        pdf.ln(2)
+    pdf.charts(kin, ("ph", "pellet_vs_od"))
 
     # 4 questions
     pdf.section(4, "Questions for review")
@@ -222,17 +228,24 @@ def build_excel(record, findings, kin):
     """The data behind the report as an Excel workbook (bytes)."""
     df, mu, fit, settings = kin["table"], kin["mu_max"], kin["logistic"], kin["settings"]
     organism, equipment, group, run_date = run_title(record, kin)
-    counts = findings["severity"].value_counts()
+    counts, minutes = findings["severity"].value_counts(), run_minutes(df)
+    if mu:
+        growth = [("μmax (1/h)", round(mu["mu_max_per_h"], 4)), ("μmax R²", round(mu["r2"], 4)),
+                  ("μmax window", f"S{mu['first_sample']}–S{mu['last_sample']}"),
+                  ("Doubling time (min)", round(mu["doubling_time_min"], 1))]
+    else:
+        growth = [("μmax (1/h)", "–"), ("Why there is no μmax", no_growth_rate(kin)[1])]
+    if fit:
+        growth += [("Max OD600, logistic K", round(fit["K_od"], 4)), ("Logistic fit R²", round(fit["r2"], 4)),
+                   ("Excluded from fit", ", ".join(f"S{s}" for s in fit["excluded_samples"]) or "none")]
+    else:
+        value, note = key_figures(kin)[2]
+        growth += [("Max OD600", value), ("About this max OD600", note)]
     summary = pd.DataFrame([
         ("Verdict", verdict(findings)[1]),
         ("Source file", Path(record.source).name), ("Organism", organism), ("Equipment", equipment),
         ("Group", group), ("Run date", run_date), ("Samples", len(df)),
-        ("Run length (min)", round(df["t_min"].max())),
-        ("μmax (1/h)", round(mu["mu_max_per_h"], 4)), ("μmax R²", round(mu["r2"], 4)),
-        ("μmax window", f"S{mu['first_sample']}–S{mu['last_sample']}"),
-        ("Doubling time (min)", round(mu["doubling_time_min"], 1)),
-        ("Max OD600, logistic K", round(fit["K_od"], 4)), ("Logistic fit R²", round(fit["r2"], 4)),
-        ("Excluded from fit", ", ".join(f"S{s}" for s in fit["excluded_samples"]) or "none"),
+        ("Run length (min)", "–" if pd.isna(minutes) else round(minutes)), *growth,
         ("Critical findings", counts.get("critical", 0)), ("Major findings", counts.get("major", 0)),
         ("Minor findings", counts.get("minor", 0)), ("Generated", f"{datetime.now():%Y-%m-%d %H:%M}"),
     ], columns=["Item", "Value"])
@@ -244,11 +257,11 @@ def build_excel(record, findings, kin):
         "Field": findings["field"], "Recorded": findings["recorded"], "Expected": findings["expected"],
         "Why it matters": findings["message"], "How to fix": findings["check"].map(how_to_fix),
     })
-    samples = df[["sample", "t_min", "time_point_min", "od600", "od_flag", "ph_probe", "ph_meter",
-                  "pellet_recomputed_g", "wet_cells_g_per_L"]].rename(columns={
-        "sample": "Sample", "t_min": "Time from clock (min)", "time_point_min": "Recorded time point (min)",
-        "od600": "OD600 (corrected)", "od_flag": "OD note", "ph_probe": "pH probe", "ph_meter": "pH meter",
-        "pellet_recomputed_g": "Wet pellet, recomputed (g)", "wet_cells_g_per_L": "Wet cells (g/L)"})
+    samples = df[["sample", "t_min", "time_point_min", "od600", "ph_probe", "ph_meter", "pellet_recomputed_g",
+                  "wet_cells_g_per_L"]].assign(note=[sample_note(r) for _, r in df.iterrows()]).rename(columns={
+        "sample": "Sample", "t_min": "Time (min)", "time_point_min": "Recorded time point (min)",
+        "od600": "OD600 (corrected)", "ph_probe": "pH probe", "ph_meter": "pH meter",
+        "pellet_recomputed_g": "Wet pellet, recomputed (g)", "wet_cells_g_per_L": "Wet cells (g/L)", "note": "Note"})
     rates = kin["rates"].rename(columns={
         "from_sample": "From sample", "to_sample": "To sample", "t_start_h": "Start (h)", "t_end_h": "End (h)",
         "mu_per_h": "μ (1/h)", "ph_probe_end": "pH probe at end", "phase": "Phase"})
@@ -279,10 +292,10 @@ def build_excel(record, findings, kin):
 # ---------- chart images ----------
 
 def build_chart_zip(kin, theme=None):
-    """All four charts as PNG files in one ZIP (bytes)."""
+    """The charts as PNG files in one ZIP (bytes)."""
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
-        for name, plot_fn in ALL_CHARTS.items():
+        for name, plot_fn in charts_for(kin).items():
             archive.writestr(f"{name}.png", render_png(plot_fn, kin, theme))
     return buffer.getvalue()
 
@@ -293,5 +306,5 @@ def write_all(record, findings, kin, report_dir, theme=None):
     (report_dir / "charts").mkdir(parents=True, exist_ok=True)
     (report_dir / "report.pdf").write_bytes(build_pdf(record, findings, kin, theme))
     (report_dir / "data.xlsx").write_bytes(build_excel(record, findings, kin))
-    for name, plot_fn in ALL_CHARTS.items():
+    for name, plot_fn in charts_for(kin).items():
         (report_dir / "charts" / f"{name}.png").write_bytes(render_png(plot_fn, kin, theme))
