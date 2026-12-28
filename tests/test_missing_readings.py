@@ -240,7 +240,9 @@ def test_time_points_are_compared_without_a_clock_time(usual):
     assert [row[:5] for row in new_findings(record, usual)] == [
         ("missing_reading", "3", "clock_time", "blank", "the clock time"),
         ("time_cross_page", "3", "time_point", "91 min on OD page", "97 min on process page")]
-    assert analyze(record)["table"]["t_min"].tolist() == but(SINCE_START, {3: 97})  # the time point stands in
+    results = analyze(record)["table"].set_index("sample")
+    assert results["t_min"].drop(3).tolist() == SINCE_START[:2] + SINCE_START[3:]
+    assert results["left_out"][3] == "its time differs between pages"  # neither of the two is guessed to be right
 
 
 def test_other_ways_of_writing_change_no_result(usual):

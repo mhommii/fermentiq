@@ -9,9 +9,10 @@ from html import escape
 from pathlib import Path
 
 from . import about
-from .charts import plot_growth, plot_ln_od, plot_pellet, plot_ph, render_png
+from .charts import NO_CHART, charts_for, render_png
 from .guidance import how_to_fix
-from .report import interpretation, number, questions_for_review, run_id, verdict
+from .report import (interpretation, key_figures, number, questions_for_review, run_date, run_id, run_size, sample_note,
+                     verdict)
 from .style import get_theme
 
 ISSUE_NAMES = {
@@ -50,14 +51,21 @@ SEVERITY_LABELS = {"critical": "Critical", "major": "Major", "minor": "Minor"}
 
 
 def run_title(record, kin):
-    """'E. coli growth in BioFlo 120 BIOREACTOR · Group A · 02 Oct 2026' style subtitle parts."""
-    run_date = record.process.loc[record.process["used"], "raw_date"].iloc[0]
+    """What a title is made of: ('E. coli', 'BioFlo 120 BIOREACTOR', 'Group A', '02 Oct 2026')."""
+    date = run_date(record)
     try:
-        run_date = datetime.strptime(run_date, "%d/%m/%y").strftime("%d %b %Y")
+        date = datetime.strptime(date, "%d/%m/%y").strftime("%d %b %Y")
     except ValueError:
         pass
     organism = kin["settings"].organism_for(record)
-    return organism, record.header.get("equipment", ""), record.header.get("group_id", ""), run_date
+    return organism, record.header.get("equipment", ""), record.header.get("group_id", ""), date
+
+
+def subtitle(record, kin):
+    """One line about the run. A part the record doesn't have is left out."""
+    organism, equipment, group, date = run_title(record, kin)
+    run = f"{organism} growth in {equipment}" if equipment else f"{organism} growth"
+    return " · ".join(part for part in (run, group, date, run_size(kin["table"])) if part)
 
 
 def sample_label(sample):
@@ -156,9 +164,16 @@ footer {{ color: var(--muted); font-size: 12px; text-align: center; margin: 8px 
 """
 
 
-def _chart(plot_fn, kin, alt, theme):
-    data = base64.b64encode(render_png(plot_fn, kin, theme)).decode()
-    return f'<figure><img src="data:image/png;base64,{data}" alt="{escape(alt)}"></figure>'
+def _charts(kin, theme, names):
+    """names: (as in charts.ALL_CHARTS, alternative text). A chart without numbers is replaced by the reason."""
+    drawn, parts = charts_for(kin), []
+    for name, alt in names:
+        if name in drawn:
+            data = base64.b64encode(render_png(drawn[name], kin, theme)).decode()
+            parts.append(f'<figure><img src="data:image/png;base64,{data}" alt="{escape(alt)}"></figure>')
+        else:
+            parts.append(f"<p class='meta'>{NO_CHART[name]}</p>")
+    return "".join(dict.fromkeys(parts))  # both growth charts have the same reason: say it once
 
 
 def _findings_table(rows):
@@ -198,7 +213,7 @@ def _sample_table(df):
         f"<td class='r'>{number(r['od600'], 3)}</td>"
         f"<td class='r'>{number(r['ph_probe'], 2)}</td><td class='r'>{number(r['ph_meter'], 2)}</td>"
         f"<td class='r'>{number(r['pellet_recomputed_g'] * 1000, 1)}</td>"
-        f"<td class='flag'>{escape(r['od_flag'].capitalize())}</td></tr>"
+        f"<td class='flag'>{escape(sample_note(r))}</td></tr>"
         for _, r in df.iterrows())
     return ("<div class='wide'><table class='num-table'><thead><tr><th>Sample</th><th class='r'>Time (min)</th>"
             "<th class='r'>OD600</th><th class='r'>pH probe</th><th class='r'>pH meter</th>"
@@ -227,13 +242,15 @@ def write_html_report(record, findings, kin, out_dir="data/private", rid=None, t
 def build_html_report(record, findings, kin, theme=None):
     """The full report page as a string. Nothing is written to disk (used by the upload app)."""
     t = get_theme(theme)
-    df, mu, fit = kin["table"], kin["mu_max"], kin["logistic"]
-    organism, equipment, group, run_date = run_title(record, kin)
+    df, fit = kin["table"], kin["logistic"]
     counts = findings["severity"].value_counts()
     count_items = "".join(
         f"<li><span class='dot' style='background:{t.status[key]}'></span><b>{counts.get(key, 0)}</b>{label}</li>"
         for key, label in SEVERITY_LABELS.items())
-    excluded = ", ".join(f"S{s}" for s in fit["excluded_samples"])
+    cards = "".join(f'<div class="card"><div class="label">{name}</div><div class="value">{value}</div>'
+                    f'<div class="sub">{note}</div></div>' for name, (value, note) in
+                    zip(("Maximum specific growth rate", "Doubling time", "Maximum OD600"), key_figures(kin)))
+    excluded = ", ".join(f"S{s}" for s in fit["excluded_samples"]) if fit else ""
     _, verdict_label, verdict_color, verdict_reason = verdict(findings)
     verdict_color = t.status[verdict_color] if verdict_color else t.accent
 
@@ -249,8 +266,7 @@ def build_html_report(record, findings, kin, theme=None):
 <main>
 <header>
   <h1>FermentIQ · Batch Record Review</h1>
-  <p class="meta">{escape(organism)} growth in {escape(equipment)}
-    · {escape(group)} · {escape(run_date)} · {len(df)} samples · {df['t_min'].max():.0f} min run</p>
+  <p class="meta">{escape(subtitle(record, kin))}</p>
   <div class="meta-small"><span>Source: {escape(Path(record.source).name)}</span>
     <span>Generated {datetime.now():%d %b %Y, %H:%M} · {escape(t.label)} theme</span></div>
 </header>
@@ -262,15 +278,7 @@ def build_html_report(record, findings, kin, theme=None):
 
 <section>
   <div class="cards">
-    <div class="card"><div class="label">Maximum specific growth rate</div>
-      <div class="value">{mu['mu_max_per_h']:.2f} h⁻¹</div>
-      <div class="sub">S{mu['first_sample']}–S{mu['last_sample']} · R² {mu['r2']:.3f}</div></div>
-    <div class="card"><div class="label">Doubling time</div>
-      <div class="value">{mu['doubling_time_min']:.0f} min</div>
-      <div class="sub">ln 2 / μmax</div></div>
-    <div class="card"><div class="label">Maximum OD600</div>
-      <div class="value">{fit['K_od']:.2f}</div>
-      <div class="sub">Logistic fit · R² {fit['r2']:.3f}</div></div>
+    {cards}
     <div class="card"><div class="label">Findings</div><ul class="counts">{count_items}</ul></div>
   </div>
 </section>
@@ -286,8 +294,7 @@ def build_html_report(record, findings, kin, theme=None):
   <h2><span class="num">2</span>Growth kinetics</h2>
   <p class="note">Time from clock time. OD600 uses the dilution-corrected value where a sample was diluted.
     {('Excluded from fit: ' + excluded + ' (read near instrument limit).') if excluded else ''}</p>
-  {_chart(plot_growth, kin, "Growth curve", t)}
-  {_chart(plot_ln_od, kin, "Specific growth rate", t)}
+  {_charts(kin, t, [("growth_curve", "Growth curve"), ("specific_growth_rate", "Specific growth rate")])}
   <h3>Key observations</h3>
   {_list_items(interpretation(findings, kin), "ul")}
   <h3>Sample data</h3>
@@ -296,8 +303,7 @@ def build_html_report(record, findings, kin, theme=None):
 
 <section>
   <h2><span class="num">3</span>Process and instruments</h2>
-  {_chart(plot_ph, kin, "pH during the run", t)}
-  {_chart(plot_pellet, kin, "Pellet weight vs OD600", t)}
+  {_charts(kin, t, [("ph", "pH during the run"), ("pellet_vs_od", "Pellet weight vs OD600")])}
 </section>
 
 <section>

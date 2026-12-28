@@ -14,7 +14,7 @@ from .exports import write_all
 from .html_report import write_html_report
 from .kinetics import analyze
 from .parse_record import parse_record
-from .report import run_id
+from .report import no_growth_rate, run_id
 from .style import DEFAULT_THEME, THEMES
 
 DEFAULT_INPUT = Path("data/private/raw")
@@ -47,7 +47,7 @@ def process(pdf, out_dir, used_ids, theme=DEFAULT_THEME):
     return {
         "run": rid,
         "findings": "/".join(str(counts.get(s, 0)) for s in ("critical", "major", "minor")),
-        "mu_max": f"{kin['mu_max']['mu_max_per_h']:.2f}",
+        "mu_max": f"{kin['mu_max']['mu_max_per_h']:.2f}" if kin["mu_max"] else f"– ({no_growth_rate(kin)[0]})",
         "report": html,
     }
 
@@ -76,9 +76,9 @@ def main():
             print(f"  FAILED  {pdf.name}\n          {type(error).__name__}: {error}")
 
     if done:
-        print("\nRun                         Critical/Major/Minor   mu_max (1/h)   Report")
+        print("\nRun                         Critical/Major/Minor   mu_max (1/h)               Report")
         for r in done:
-            print(f"{r['run']:<28}{r['findings']:<23}{r['mu_max']:<15}{r['report']}")
+            print(f"{r['run']:<28}{r['findings']:<23}{r['mu_max']:<27}{r['report']}")
     print(f"\n{len(done)} report(s) written, {len(failed)} failed.")
     if failed:
         sys.exit(1)

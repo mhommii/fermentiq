@@ -36,6 +36,8 @@ Turning the same record into growth kinetics usually means retyping it into a sp
 **Growth kinetics**
 - μmax from the steepest straight stretch of ln(OD600), plus doubling time
 - Logistic growth fit (maximum OD), growth phase for each interval, alongside pH
+- Only results the readings can carry: a sample without a clear time or OD600 is left out by name, and a culture
+  that didn't grow gets a dash and the reason instead of a number
 
 **The review page**
 - An overall verdict and the key numbers, then every finding with its page, the right value and how to fix it,

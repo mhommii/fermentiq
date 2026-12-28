@@ -11,17 +11,17 @@ to the landing page and the sample review has a link of its own.
 import os
 from pathlib import Path
 
-import pandas as pd
 import streamlit as st
 
 from . import about, live_charts, webview
+from .charts import NO_CHART, charts_for
 from .checks import run_checks
 from .exports import build_chart_zip, build_excel, build_pdf
 from .hero import hero_html, picture_facts
 from .html_report import ISSUE_NAMES, SEVERITY_LABELS, build_html_report, run_title
-from .kinetics import analyze
+from .kinetics import MIN_SAMPLES, analyze
 from .parse_record import RecordError
-from .report import md_escape, run_id
+from .report import md_escape, ph_comparison, run_id, run_minutes
 from .safe_parse import MAX_PAGES, UNREADABLE, UploadRejected, parse_upload
 from .settings import GRAM_TYPES, AnalysisSettings
 from .style import DEFAULT_THEME, THEMES
@@ -35,6 +35,8 @@ DEFAULTS = AnalysisSettings()
 EDITABLE = ("organism", "gram_type", "pellet_volume_ml", "temp_setpoint_c", "temp_tolerance_c", "od_linear_limit",
             "od_warning_level", "ph_offset_tolerance")  # the settings a visitor can change
 CHOICES = {"theme": DEFAULT_THEME, **{f"set_{name}": getattr(DEFAULTS, name) for name in EDITABLE}}
+LIVE_CHARTS = {"growth_curve": live_charts.growth, "specific_growth_rate": live_charts.ln_od, "ph": live_charts.ph,
+               "pellet_vs_od": live_charts.pellet}
 state = st.session_state  # Streamlit keeps a separate one for every visitor
 
 
@@ -249,7 +251,7 @@ def show_review(key, name, settings, result):
     df = kin["table"]
     changed = any(state[f"set_{field}"] != getattr(DEFAULTS, field) for field in EDITABLE)
     with st.container(horizontal=True, vertical_alignment="top", key="review_top"):
-        st.html(webview.report_title(run_title(record, kin), name, len(df), df["t_min"].max()), width="stretch")
+        st.html(webview.report_title(run_title(record, kin), name, len(df), run_minutes(df)), width="stretch")
         with st.container(horizontal=True, width="content", key="actions"):
             with st.popover("Download", icon=":material/download:", type="primary"):
                 download_menu(result)
@@ -294,7 +296,7 @@ def download_menu(result):
                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                        icon=":material/table_view:", width="stretch")
     st.download_button("Charts (images)", lambda: build_chart_zip(kin, theme), file_name=f"{name}_charts.zip",
-                       mime="application/zip", icon=":material/image:", width="stretch")
+                       mime="application/zip", icon=":material/image:", disabled=not charts_for(kin), width="stretch")
 
 
 @st.fragment  # a filter click redraws only this list, not the charts and the full report
@@ -314,38 +316,39 @@ def findings_panel(findings):
         st.html(webview.findings_list(shown, group_by or "Severity"))
 
 
-def chart_panel(column, title, note, chart, alt):
-    """One on-screen chart under its title. chart: None when the record has no numbers for it."""
-    column.html(f"<div class='fq'><h2>{title}</h2><p class='fq-key'>{note}</p></div>")
-    if chart is not None:
-        column.altair_chart(chart, width="stretch", theme=None, alt=alt)
+def chart_panel(column, title, name, kin, note, alt):
+    """One on-screen chart under its title, or why there is none. name: as in charts.ALL_CHARTS."""
+    drawn = name in charts_for(kin)
+    column.html(f"<div class='fq'><h2>{title}</h2><p class='fq-key'>{note if drawn else NO_CHART[name]}</p></div>")
+    if drawn:
+        column.altair_chart(LIVE_CHARTS[name](kin), width="stretch", theme=None, alt=alt)
 
 
 def growth_panel(findings, kin):
-    left_out = (" Hollow dots were read too close to the instrument's limit, so they are left out."
-                if kin["logistic"]["excluded_samples"] else "")
+    mu, fit = kin["mu_max"], kin["logistic"]
+    hollow = ("" if (kin["table"]["od_flag"] == "").all() else " Hollow dots were read too close to the instrument's "
+              "limit" + (", so they are left out." if fit else " and are probably too low."))
     a, b = st.columns(2, gap="large")
-    chart_panel(a, "Growth curve", f"OD600 over time, with the logistic fit.{left_out}", live_charts.growth(kin),
-                "OD600 over time with the logistic fit")
-    chart_panel(b, "Where the growth rate comes from",
-                "On a log scale, exponential growth is a straight line. Its steepest stretch gives μmax.",
-                live_charts.ln_od(kin), "ln OD600 over time with the line that gives the growth rate")
-    a.html(webview.observations(findings, kin))
-    b.html(webview.rates_table(kin["rates"]))
+    chart_panel(a, "Growth curve", "growth_curve", kin,
+                f"OD600 over time{', with the logistic fit' if fit else ''}.{hollow}",
+                "OD600 over time" + " with the logistic fit" * bool(fit))
+    drawn = "specific_growth_rate" in charts_for(kin)  # without it, the first panel has said why
+    if drawn:
+        chart_panel(b, "Where the growth rate comes from", "specific_growth_rate", kin,
+                    "On a log scale, exponential growth is a straight line. "
+                    + ("Its steepest stretch gives μmax." if mu else
+                       f"No stretch of {MIN_SAMPLES} or more samples is straight and steep enough to give μmax."),
+                    "ln OD600 over time" + " with the line that gives the growth rate" * bool(mu))
+    (a if drawn else b).html(webview.observations(findings, kin))
+    if len(kin["rates"]):
+        b.html(webview.rates_table(kin["rates"]))
     st.html(webview.sample_table(kin["table"]))
 
 
 def process_panel(kin):
-    df = kin["table"]
-    offset = (df["ph_probe"] - df["ph_meter"]).mean()
-    ph_note = ("No sample has a reading from both the probe and the bench meter." if pd.isna(offset) else
-               f"The probe reads {abs(offset):.2f} {'higher' if offset >= 0 else 'lower'} than the bench meter "
-               "on average.")
-    has_ph, has_pellet = df[["ph_probe", "ph_meter"]].notna().any(axis=None), df["pellet_recomputed_g"].notna().any()
     a, b = st.columns(2, gap="large")
-    chart_panel(a, "pH during the run", ph_note, live_charts.ph(kin) if has_ph else None,
+    chart_panel(a, "pH during the run", "ph", kin, ph_comparison(kin["table"]),
                 "pH from the bioreactor probe and the bench meter over time")
-    chart_panel(b, "Pellet weight against OD600",
-                "If the pellets measured cells, the dots would climb from left to right." if has_pellet else
-                "No pellet weight can be worked out from this record.",
-                live_charts.pellet(kin) if has_pellet else None, "Wet pellet weight against OD600 for each sample")
+    chart_panel(b, "Pellet weight against OD600", "pellet_vs_od", kin,
+                "If the pellets measured cells, the dots would climb from left to right.",
+                "Wet pellet weight against OD600 for each sample")

@@ -38,6 +38,20 @@ def edited_record(*changes, chosen=None):
     return read_values(record)
 
 
+def with_od600(*values):
+    """The changes that give the samples these OD600 readings, for as many samples as there are values.
+
+    A value of 1.0 or more is entered as a diluted sample, the way the form asks for it.
+    """
+    changes = [("od", range(len(values) + 1, 13), "*", "")]
+    for sample, value in enumerate(values, 1):
+        dilution, calculation = (2, f"{value / 2:.4f} x 2 = {value:.3f}") if value >= 1 else (1, "N/A")
+        cells = {"a_raw_1": f"{min(value, 1.05):.3f}", "df_1": str(dilution), "notes": calculation,
+                 "a_corrected_1": f"{value:.3f}" if value >= 1 else "N/A"}
+        changes += [("od", sample, field, text) for field, text in cells.items()]
+    return changes
+
+
 @cache
 def _cells():
     """(table, sample, field) -> (page index, box) for every entry on the form."""

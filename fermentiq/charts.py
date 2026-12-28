@@ -6,6 +6,7 @@ Each plot function writes a PNG to `out` (a file path or an in-memory buffer).
 import io
 import logging
 import threading
+from functools import wraps
 
 import matplotlib
 matplotlib.use("Agg")  # draw to files, no window
@@ -13,6 +14,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 from .kinetics import logistic
+from .report import ph_comparison
 from .style import FIGURE_WIDTH, get_theme, rc_params
 
 # Symbols missing from Segoe UI fall back to DejaVu Sans; that fallback is expected, so don't warn about it.
@@ -25,6 +27,7 @@ _DRAW_LOCK = threading.Lock()
 
 def _draw(plot):
     """Run a plot function under the theme's matplotlib settings."""
+    @wraps(plot)
     def wrapper(kin, out, theme=None):
         t = get_theme(theme)
         with _DRAW_LOCK, plt.rc_context(rc_params(t)):
@@ -32,8 +35,6 @@ def _draw(plot):
             fig.tight_layout()
             fig.savefig(out, format="png")
             plt.close(fig)
-    wrapper.__name__ = plot.__name__
-    wrapper.__doc__ = plot.__doc__
     return wrapper
 
 
@@ -57,26 +58,38 @@ def _end_label(ax, t, x, y, text):
                 va="center", fontsize=8.5, color=t.ink_secondary)
 
 
-def _plot_od_points(ax, t, df, column):
+def _from_zero(ax, highest):
+    """Start the axis at 0 and leave room above the highest dot, also when all values are close together."""
+    ax.set_ylim(0, max(ax.get_ylim()[1], highest * 1.05))
+
+
+def _usable(kin):
+    return kin["table"][kin["table"]["left_out"] == ""]
+
+
+def _plot_od_points(ax, t, kin, column):
+    df = _usable(kin)
     ok, flagged = df[df["od_flag"] == ""], df[df["od_flag"] != ""]
-    ax.plot(ok["t_h"], ok[column], t.markers[0], color=t.series[0], label="OD600")
+    if len(ok):
+        ax.plot(ok["t_h"], ok[column], t.markers[0], color=t.series[0], label="OD600")
     if len(flagged):
         ax.plot(flagged["t_h"], flagged[column], t.markers[0], mfc=t.surface, mec=t.series[0],
-                label="Near instrument limit (excluded from fit)")
+                label="Near instrument limit" + " (excluded from fit)" * bool(kin["logistic"]))
 
 
 @_draw
 def plot_growth(kin, t):
     """OD600 over time with the logistic fit."""
-    df, fit = kin["table"], kin["logistic"]
-    fig, ax = _new_chart(t, "Growth curve", f"OD600 over time with logistic fit · max OD (K) = {fit['K_od']:.2f}, "
-                                            f"R² = {fit['r2']:.3f}")
-    time = np.linspace(0, df["t_h"].max(), 200)
-    ax.plot(time, logistic(time, fit["K_od"], fit["od0"], fit["r_per_h"]), color=t.muted, lw=1.5,
-            ls=(0, (4, 3)), label="Logistic fit", zorder=1)
-    _plot_od_points(ax, t, df, "od600")
+    fit = kin["logistic"]
+    fig, ax = _new_chart(t, "Growth curve", "OD600 over time" + (
+        f" with logistic fit · max OD (K) = {fit['K_od']:.2f}, R² = {fit['r2']:.3f}" if fit else ""))
+    if fit:
+        time = np.linspace(0, _usable(kin)["t_h"].max(), 200)
+        ax.plot(time, logistic(time, fit["K_od"], fit["od0"], fit["r_per_h"]), color=t.muted, lw=1.5,
+                ls=(0, (4, 3)), label="Logistic fit", zorder=1)
+    _plot_od_points(ax, t, kin, "od600")
     ax.set(xlabel="Time (h)", ylabel="OD600")
-    ax.set_ylim(bottom=0)
+    _from_zero(ax, _usable(kin)["od600"].max())
     ax.legend(loc="lower right")
     return fig
 
@@ -84,16 +97,19 @@ def plot_growth(kin, t):
 @_draw
 def plot_ln_od(kin, t):
     """ln(OD600) with the μmax regression window."""
-    df, mu = kin["table"], kin["mu_max"]
-    fig, ax = _new_chart(t, "Specific growth rate", f"ln(OD600) over time · slope of the steepest linear stretch "
-                                                    f"= μmax ({mu['mu_max_per_h']:.2f} h⁻¹, R² = {mu['r2']:.3f})")
-    _plot_od_points(ax, t, df, "ln_od")
-    window = df[(df["t_h"] >= mu["t_start_h"]) & (df["t_h"] <= mu["t_end_h"])]
-    intercept = window["ln_od"].mean() - mu["mu_max_per_h"] * window["t_h"].mean()
-    t_line = np.array([mu["t_start_h"], mu["t_end_h"]])
-    ax.plot(t_line, intercept + mu["mu_max_per_h"] * t_line, color=t.series[1], ls=t.linestyles[1], zorder=1,
-            label=f"μmax fit (samples {mu['first_sample']}–{mu['last_sample']})")
+    mu = kin["mu_max"]
+    fig, ax = _new_chart(t, "Specific growth rate", "ln(OD600) over time · " + (
+        f"slope of the steepest linear stretch = μmax ({mu['mu_max_per_h']:.2f} h⁻¹, R² = {mu['r2']:.3f})" if mu else
+        "no stretch steep and straight enough for a growth rate"))
+    _plot_od_points(ax, t, kin, "ln_od")
+    if mu:
+        t_line = np.array([mu["t_start_h"], mu["t_end_h"]])
+        ax.plot(t_line, mu["ln_od0"] + mu["mu_max_per_h"] * t_line, color=t.series[1], ls=t.linestyles[1], zorder=1,
+                label=f"μmax fit (samples {mu['first_sample']}–{mu['last_sample']})")
     ax.set(xlabel="Time (h)", ylabel="ln(OD600)")
+    low, high = ax.get_ylim()
+    spare = max(0, 1 - (high - low)) / 2  # show at least one unit, or noise in a flat culture looks like jumps
+    ax.set_ylim(low - spare, high + spare)
     ax.legend(loc="lower right")
     return fig
 
@@ -101,22 +117,20 @@ def plot_ln_od(kin, t):
 @_draw
 def plot_ph(kin, t):
     """Bioreactor probe vs bench meter pH."""
-    df, mu = kin["table"], kin["mu_max"]
-    offset = (df["ph_probe"] - df["ph_meter"]).mean()
-    fig, ax = _new_chart(t, "pH during the run", f"Bioreactor probe vs bench meter · probe reads {offset:.2f} "
-                                                 "higher on average")
-    ax.plot(df["t_h"], df["ph_probe"], marker=t.markers[0], ls=t.linestyles[0], color=t.series[0],
-            label="Bioreactor probe")
-    ax.plot(df["t_h"], df["ph_meter"], marker=t.markers[1], ls=t.linestyles[1], color=t.series[1],
-            label="Bench pH meter")
-    last = df.iloc[-1]
-    _end_label(ax, t, last["t_h"], last["ph_probe"], "Probe")
-    _end_label(ax, t, last["t_h"], last["ph_meter"], "Meter")
-    ax.axvline(mu["t_end_h"], color=t.baseline, lw=1, zorder=0)
-    ax.annotate("End of exponential growth", (mu["t_end_h"], df["ph_probe"].max()), xytext=(5, 0),
-                textcoords="offset points", fontsize=8, color=t.muted, va="top")
+    df, mu = kin["table"].dropna(subset=["t_h"]), kin["mu_max"]
+    fig, ax = _new_chart(t, "pH during the run", ph_comparison(kin["table"]))
+    for i, (column, label, short) in enumerate([("ph_probe", "Bioreactor probe", "Probe"),
+                                                ("ph_meter", "Bench pH meter", "Meter")]):
+        rows = df.dropna(subset=[column])  # the line goes on past a sample whose reading is missing
+        if len(rows):
+            ax.plot(rows["t_h"], rows[column], marker=t.markers[i], ls=t.linestyles[i], color=t.series[i], label=label)
+            _end_label(ax, t, rows["t_h"].iloc[-1], rows[column].iloc[-1], short)
+    if mu:
+        ax.axvline(mu["t_end_h"], color=t.baseline, lw=1, zorder=0)
+        ax.annotate("End of exponential growth", (mu["t_end_h"], df[["ph_probe", "ph_meter"]].max(axis=None)),
+                    xytext=(5, 0), textcoords="offset points", fontsize=8, color=t.muted, va="top")
     ax.set(xlabel="Time (h)", ylabel="pH")
-    ax.set_xlim(right=df["t_h"].max() * 1.1)
+    ax.set_xlim(right=(df["t_h"].max() or 1) * 1.1)
     ax.legend(loc="lower left")
     return fig
 
@@ -124,11 +138,12 @@ def plot_ph(kin, t):
 @_draw
 def plot_pellet(kin, t):
     """Recomputed wet pellet weight against OD600."""
-    df = kin["table"].dropna(subset=["pellet_recomputed_g"])
+    df = kin["table"].dropna(subset=["ln_od", "pellet_recomputed_g"])
     volume = kin["settings"].pellet_volume_ml
-    r = np.corrcoef(df["od600"], df["pellet_recomputed_g"])[0, 1] if len(df) > 2 else float("nan")
-    fig, ax = _new_chart(t, "Pellet weight vs OD600", f"Wet pellet from {volume:g} mL culture, recomputed from "
-                                                      f"tube weights · correlation r = {r:.2f}")
+    r = df["od600"].corr(df["pellet_recomputed_g"]) if len(df) > 2 else np.nan
+    fig, ax = _new_chart(t, "Pellet weight vs OD600",
+                         f"Wet pellet from {volume:g} mL culture, recomputed from tube weights"
+                         + ("" if np.isnan(r) else f" · correlation r = {r:.2f}"))
     mg = df["pellet_recomputed_g"] * 1000
     ax.plot(df["od600"], mg, t.markers[0], color=t.series[0])
     for i, row in df.iterrows():
@@ -138,7 +153,7 @@ def plot_pellet(kin, t):
         ax.annotate(f"S{row['sample']}", (row["od600"], mg[i]),
                     textcoords="offset points", xytext=offset, fontsize=8, color=t.muted)
     ax.set(xlabel="OD600", ylabel="Wet pellet (mg)")
-    ax.set_ylim(bottom=0)
+    _from_zero(ax, mg.max())
     return fig
 
 
@@ -148,3 +163,18 @@ ALL_CHARTS = {  # file name -> plot function, in report order
     "ph": plot_ph,
     "pellet_vs_od": plot_pellet,
 }
+NO_CHART = {  # what is said in place of a chart the record has no numbers for
+    "growth_curve": "No growth chart: no sample has both a time and an OD600 reading.",
+    "specific_growth_rate": "No growth chart: no sample has both a time and an OD600 reading.",
+    "ph": "No pH chart: no sample has both a time and a pH reading.",
+    "pellet_vs_od": "No pellet chart: no sample has both an OD600 reading and a pellet weight that can be worked out.",
+}
+
+
+def charts_for(kin):
+    """The charts this record has numbers for: file name -> plot function."""
+    df = kin["table"]
+    growth, ph = df["left_out"] == "", df["t_h"].notna() & df[["ph_probe", "ph_meter"]].notna().any(axis=1)
+    pellet = df[["ln_od", "pellet_recomputed_g"]].notna().all(axis=1)
+    rows = {"growth_curve": growth, "specific_growth_rate": growth, "ph": ph, "pellet_vs_od": pellet}
+    return {name: plot for name, plot in ALL_CHARTS.items() if rows[name].any()}
