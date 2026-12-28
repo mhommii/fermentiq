@@ -17,7 +17,7 @@ from . import about
 from .charts import ALL_CHARTS, render_png
 from .guidance import how_to_fix
 from .html_report import ISSUE_NAMES, SEVERITY_LABELS, run_title, sample_label
-from .report import interpretation, questions_for_review, verdict
+from .report import interpretation, number, questions_for_review, verdict
 from .style import get_theme
 
 # fpdf2 warns about characters its font lacks by quoting them, which would put record text in the server log
@@ -196,9 +196,8 @@ def build_pdf(record, findings, kin, theme=None):
     pdf.font(9.5, bold=True)
     pdf.cell(0, 6, "Sample data", new_x="LMARGIN", new_y="NEXT")
     pdf.table_rows(["Sample", "Time (min)", "OD600", "pH probe", "pH meter", "Wet pellet (mg)", "Note"],
-                   [[f"S{r['sample']}", f"{r['t_min']:.0f}", f"{r['od600']:.3f}", f"{r['ph_probe']:.2f}",
-                     f"{r['ph_meter']:.2f}",
-                     "–" if pd.isna(r["pellet_recomputed_g"]) else f"{r['pellet_recomputed_g'] * 1000:.1f}",
+                   [[f"S{r['sample']}", number(r["t_min"], 0), number(r["od600"], 3), number(r["ph_probe"], 2),
+                     number(r["ph_meter"], 2), number(r["pellet_recomputed_g"] * 1000, 1),
                      r["od_flag"].capitalize()] for _, r in df.iterrows()],
                    widths=(14, 20, 18, 18, 18, 26, 40))
 

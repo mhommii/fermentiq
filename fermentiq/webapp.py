@@ -14,16 +14,14 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
-from . import about, webview
-from .charts import ALL_CHARTS, render_png
+from . import about, live_charts, webview
 from .checks import run_checks
 from .exports import build_chart_zip, build_excel, build_pdf
-from .guidance import how_to_fix
 from .hero import hero_html, picture_facts
-from .html_report import ISSUE_NAMES, SEVERITY_LABELS, build_html_report, run_title, sample_label
+from .html_report import ISSUE_NAMES, SEVERITY_LABELS, build_html_report, run_title
 from .kinetics import analyze
 from .parse_record import RecordError
-from .report import interpretation, md_escape, md_list, questions_for_review, run_id, sort_by_sample, verdict
+from .report import md_escape, run_id
 from .safe_parse import MAX_PAGES, UNREADABLE, UploadRejected, parse_upload
 from .settings import GRAM_TYPES, AnalysisSettings
 from .style import DEFAULT_THEME, THEMES
@@ -33,20 +31,20 @@ SAMPLE_PDF = Path(os.environ.get("FERMENTIQ_SAMPLE_PDF",
                                  Path(__file__).parents[1] / "samples" / "sample_batch_record.pdf"))
 SAMPLE_NAME = "Sample batch record (anonymized)"
 WORDMARK = Path(__file__).parents[1] / "static" / "wordmark.svg"
-REPORT_HEIGHT = 1600  # px; the embedded full report scrolls inside this frame
 DEFAULTS = AnalysisSettings()
 EDITABLE = ("organism", "gram_type", "pellet_volume_ml", "temp_setpoint_c", "temp_tolerance_c", "od_linear_limit",
             "od_warning_level", "ph_offset_tolerance")  # the settings a visitor can change
 CHOICES = {"theme": DEFAULT_THEME, **{f"set_{name}": getattr(DEFAULTS, name) for name in EDITABLE}}
-SEVERITY_ICONS = {"critical": ":material/error:", "major": ":material/warning:", "minor": ":material/info:"}
 state = st.session_state  # Streamlit keeps a separate one for every visitor
 
 
 def main(code_stamp):
-    state.setdefault("analyses", {})  # (file key, settings) -> analysis, for this browser session only
-    state.setdefault("records", {})  # file key -> parsed record, so changing a setting doesn't re-read the PDF
-    state.setdefault("submitted", [])  # (file id, name, bytes) the visitor submitted; memory only, this session only
-    for name, start in CHOICES.items():  # set here, not by the menu, so they survive while the menu isn't on the page
+    # everything about a visitor's files stays in memory, for this browser session only
+    state.setdefault("submitted", [])  # (file id, name, bytes) the visitor chose
+    state.setdefault("records", {})  # file id -> parsed record, so changing a setting doesn't re-read the PDF
+    state.setdefault("analyses", {})  # file id -> (settings, result), the latest
+    state.setdefault("reports", {})  # file id -> ((settings, theme), full report page), the latest
+    for name, start in CHOICES.items():  # set here, not by the menus, so they survive while no menu is on the page
         state[name] = state.get(name, start)
     st.html(webview.STYLE)
     st.logo(str(WORDMARK), size="large")
@@ -55,15 +53,13 @@ def main(code_stamp):
     if view != "upload":
         state.submitted = []  # the visitor left their review: forget the files
     sources = [("sample", SAMPLE_NAME, None)] if view == "sample" and SAMPLE_PDF.exists() else list(state.submitted)
-    live = {key for key, _, _ in sources}  # and what was read from them
-    for store in (state.records, state.analyses):
-        for key in [k for k in store if (k[0] if isinstance(k, tuple) else k) not in live]:
+    for store in (state.records, state.analyses, state.reports):  # and what was worked out from them
+        for key in set(store) - {key for key, _, _ in sources}:
             del store[key]
 
     if sources:
         st.empty()  # takes the landing page's place, so it is gone at once instead of when the review is ready
-        current, settings, downloads = side_menu(sources)
-        review_page(current, settings, downloads, code_stamp)
+        review_page(sources, code_stamp)
     else:
         with st.container(key="landing"):
             landing_page(code_stamp)
@@ -93,6 +89,11 @@ def check_another():
     st.query_params.clear()
 
 
+def reset_settings():
+    for name in EDITABLE:
+        state[f"set_{name}"] = getattr(DEFAULTS, name)
+
+
 # ---------- reading and checking (in memory) ----------
 
 @st.cache_resource(show_spinner=False, max_entries=1)
@@ -111,8 +112,9 @@ def sample_results(code_stamp):
 
 
 def analyse(key, name, data, settings, code_stamp, step=lambda text: None):
-    """Check one record: {"record", "findings", "kin"} or {"error"}. Kept for this session only."""
-    if (key, settings) not in state.analyses:
+    """Check one record: {"record", "findings", "kin"} or {"error"}."""
+    checked_with, result = state.analyses.get(key, (None, None))
+    if checked_with != settings:
         try:
             if key not in state.records:  # checked and parsed in a separate, time-limited process
                 step("Checking it's a real, typed PDF and reading its pages")
@@ -126,8 +128,8 @@ def analyse(key, name, data, settings, code_stamp, step=lambda text: None):
             result = {"error": f"{str(error)[:1].upper()}{str(error)[1:]}."}
         except Exception:  # anything unexpected: a library's message could quote the file, so it isn't shown
             result = {"error": f"{UNREADABLE}."}
-        state.analyses[(key, settings)] = result
-    return state.analyses[(key, settings)]
+        state.analyses[key] = (settings, result)
+    return result
 
 
 # ---------- landing page ----------
@@ -188,7 +190,7 @@ def chosen_settings():
     return AnalysisSettings(**values)
 
 
-def settings_menu():
+def settings_menu(changed):
     """Limits a reviewer may need to change. The defaults (see main) match the BioFlo 120 E. coli batch record."""
     st.caption("These match the BioFlo 120 E. coli form. Change them only if your experiment differs.")
     st.text_input("Organism", placeholder="As written on the record", key="set_organism")
@@ -203,177 +205,147 @@ def settings_menu():
     if state.set_od_warning_level >= state.set_od_linear_limit:
         st.warning("“Flag OD from” must be below “Dilute OD from”. Until it is, the usual limits are used for both.")
     st.number_input("Allowed pH difference, probe and meter", 0.01, 1.0, step=0.01, key="set_ph_offset_tolerance")
+    st.button("Back to the usual settings", icon=":material/undo:", key="reset_settings", on_click=reset_settings,
+              disabled=not changed, width="stretch")
 
 
-def side_menu(sources):
-    """Theme, settings and downloads. Returns the chosen record, the settings and the place for the downloads."""
-    with st.sidebar:
-        current = sources[0]
-        if len(sources) > 1:
-            names = [name for _, name, _ in sources]
-            current = sources[names.index(st.selectbox("Report for", names))]
-        st.radio("Report theme", list(THEMES), key="theme", format_func=lambda k: THEMES[k].label,
-                 captions=[t.description for t in THEMES.values()])
-        with st.expander("Advanced settings"):
-            settings_menu()
-        downloads = st.container()  # filled in once the record has been checked
-        st.divider()
-        st.caption(":material/lock: Files are analyzed in memory and never stored.")
-        st.markdown(f"Built by **{about.AUTHOR}**  \n[GitHub]({about.GITHUB_URL}) · [LinkedIn]({about.LINKEDIN_URL})")
-    return current, chosen_settings(), downloads
-
-
-def report_header():
-    title, action = st.columns([4, 1.3], vertical_alignment="bottom")
-    title.title("Batch Record Review")
-    action.button("Check another record", icon=":material/upload_file:", key="check_another",
-                  on_click=check_another, width="stretch")
-
-
-def review_page(current, settings, downloads, code_stamp):
-    report_header()
-    key, name, data = current
-    if key in state.records or (key, settings) in state.analyses:
-        page = st.container()  # already read: update in place, so the open tab stays open
+def review_page(sources, code_stamp):
+    chosen = 0
+    if len(sources) > 1:
+        chosen = st.selectbox("Record", range(len(sources)), format_func=lambda i: sources[i][1], key="which_record",
+                              width=520)
+    key, name, data = sources[chosen]
+    settings = chosen_settings()
+    if key in state.records:
+        page = st.container()  # already read: update in place, so open menus and tabs stay open
         result = analyse(key, name, data, settings, code_stamp)
     else:
         slot = st.empty()  # a new file: its progress takes the place of whatever was on the page
         with slot.status("Checking the record", expanded=True):
             result = analyse(key, name, data, settings, code_stamp, step=st.write)
         page = slot.container()
-    if "error" in result:
-        page.error(f"**{md_escape(name)}** couldn't be checked. {md_escape(result['error'])}")
-        return
-    with downloads:
-        download_buttons(result, state.theme)
     with page:
-        show_report(name, result, state.theme)
+        if "error" in result:
+            show_problem(name, result["error"])
+        else:
+            show_review(key, name, settings, result)
+        footer()
 
 
-def download_buttons(result, theme_key):
+def check_another_button():
+    st.button("Check another record", icon=":material/upload_file:", key="check_another", on_click=check_another)
+
+
+def show_problem(name, reason):
+    st.html(webview.problem_title(name))
+    st.error(md_escape(reason), icon=":material/error:")
+    st.markdown(f"FermentIQ reads the typed BioFlo 120 batch record, saved as a PDF of up to {MAX_PAGES} pages. "
+                "Save the record as a PDF from the program it was typed in, then try again.")
+    check_another_button()
+
+
+def show_review(key, name, settings, result):
     record, findings, kin = result["record"], result["findings"], result["kin"]
-    name = run_id(record)
-    st.divider()
-    st.subheader("Download")
-    st.download_button("Report (HTML)", lambda: build_html_report(record, findings, kin, theme_key),
-                       file_name=f"{name}_report.html", mime="text/html", icon=":material/language:",
+    df = kin["table"]
+    changed = any(state[f"set_{field}"] != getattr(DEFAULTS, field) for field in EDITABLE)
+    with st.container(horizontal=True, vertical_alignment="top", key="review_top"):
+        st.html(webview.report_title(run_title(record, kin), name, len(df), df["t_min"].max()), width="stretch")
+        with st.container(horizontal=True, width="content", key="actions"):
+            with st.popover("Download", icon=":material/download:", type="primary"):
+                download_menu(result)
+            with st.popover("Settings changed" if changed else "Settings", icon=":material/tune:"):
+                settings_menu(changed)
+            check_another_button()
+    st.html(webview.result_panel(findings, kin))
+    findings_tab, questions_tab, growth_tab, process_tab, full_tab = st.tabs(
+        ["Findings", "Questions", "Growth", "Process", "Full report"], key="review_tabs")
+    with findings_tab:
+        findings_panel(findings)
+    questions_tab.html(webview.questions(findings, df))
+    with growth_tab:
+        growth_panel(findings, kin)
+    with process_tab:
+        process_panel(kin)
+    with full_tab:  # last, because its charts take the longest to draw
+        st.caption(f"This is the report you download, in the {THEMES[state.theme].label} look. "
+                   "You can change the look under Download.")
+        st.iframe(full_report(key, settings, result), height="content")
+
+
+def full_report(key, settings, result):
+    """The downloadable page in the chosen look, drawn again only when a setting or the look changes."""
+    drawn_with, page = state.reports.get(key, (None, None))
+    if drawn_with != (settings, state.theme):
+        page = build_html_report(result["record"], result["findings"], result["kin"], state.theme)
+        state.reports[key] = ((settings, state.theme), page)
+    return page
+
+
+def download_menu(result):
+    record, findings, kin, name = result["record"], result["findings"], result["kin"], run_id(result["record"])
+    theme = st.selectbox("Look of the report", list(THEMES), key="theme", format_func=lambda k: THEMES[k].label)
+    st.caption(THEMES[theme].description)
+    st.download_button("Report (PDF)", lambda: build_pdf(record, findings, kin, theme),
+                       file_name=f"{name}_report.pdf", mime="application/pdf", icon=":material/picture_as_pdf:",
                        width="stretch")
-    st.download_button("Report (PDF)", lambda: build_pdf(record, findings, kin, theme_key),
-                       file_name=f"{name}_report.pdf", mime="application/pdf",
-                       icon=":material/picture_as_pdf:", width="stretch")
-    st.download_button("Data (Excel)", lambda: build_excel(record, findings, kin),
-                       file_name=f"{name}_data.xlsx", icon=":material/table_view:", width="stretch",
-                       mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-    st.download_button("Charts (PNG, zip)", lambda: build_chart_zip(kin, theme_key),
-                       file_name=f"{name}_charts.zip", mime="application/zip", icon=":material/image:",
-                       width="stretch")
-
-
-def finding_card(row, show_severity):
-    """One finding as a small card: what, where, recorded vs expected, why it matters, how to fix.
-
-    Text from the PDF (recorded and expected values, messages that quote them) goes through md_escape.
-    """
-    with st.container(border=True):
-        parts = [ISSUE_NAMES.get(row["check"], row["check"]), sample_label(row["sample"]), f"page {row['page']}"]
-        if show_severity:
-            parts.insert(0, SEVERITY_LABELS[row["severity"]])
-        st.markdown(f"{SEVERITY_ICONS[row['severity']]} **{md_escape(' · '.join(parts))}**")
-        st.markdown(f"Recorded **{md_escape(row['recorded'])}** → expected **{md_escape(row['expected'])}**  \n"
-                    f"{md_escape(row['message'])}")
-        st.markdown(f":material/build: **How to fix:** {md_escape(how_to_fix(row['check']))}")
+    st.download_button("Report (web page)", lambda: build_html_report(record, findings, kin, theme),
+                       file_name=f"{name}_report.html", mime="text/html", icon=":material/language:", width="stretch")
+    st.download_button("Data (Excel)", lambda: build_excel(record, findings, kin), file_name=f"{name}_data.xlsx",
+                       mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                       icon=":material/table_view:", width="stretch")
+    st.download_button("Charts (images)", lambda: build_chart_zip(kin, theme), file_name=f"{name}_charts.zip",
+                       mime="application/zip", icon=":material/image:", width="stretch")
 
 
 @st.fragment  # a filter click redraws only this list, not the charts and the full report
 def findings_panel(findings):
-    left, right = st.columns([3, 2])
-    chosen = left.pills("Severity", list(SEVERITY_LABELS), selection_mode="multi",
-                        default=["critical", "major"], format_func=lambda k: SEVERITY_LABELS[k], key="severities")
-    group_by = right.pills("Group by", ["Severity", "Sample"], default="Severity", key="group_by",
-                           help="Sample puts every finding for one sample together, so you can "
-                                "correct the record page by page.") or "Severity"
+    if findings.empty:
+        st.html(f"<p class='fq'>Nothing to correct: all {len(ISSUE_NAMES)} checks passed.</p>")
+        return
+    counts = findings["severity"].value_counts()
+    with st.container(horizontal=True, gap="large", key="filters"):
+        chosen = st.pills("Show", list(SEVERITY_LABELS), selection_mode="multi", default=["critical", "major"],
+                          key="severities", format_func=lambda k: f"{SEVERITY_LABELS[k]} {counts.get(k, 0)}")
+        group_by = st.pills("Group by", ["Severity", "Page", "Sample"], default="Severity", key="group_by")
     shown = findings[findings["severity"].isin(chosen or [])]
-    if group_by == "Sample":
-        shown = sort_by_sample(shown, sample_label)
-    compact = st.toggle("Compact table", help="One row per finding, for scanning or copying.")
-    st.caption(f"{len(shown)} of {len(findings)} findings shown. Page numbers are pages of the uploaded PDF.")
-    if compact:
-        st.dataframe(pd.DataFrame({
-            "Severity": shown["severity"].astype(str).str.capitalize(),
-            "Sample": shown["sample"].map(sample_label), "Page": shown["page"],
-            "Issue": shown["check"].map(lambda c: ISSUE_NAMES.get(c, c)),
-            "Recorded": shown["recorded"].astype(str), "Expected": shown["expected"].astype(str),
-            "Why it matters": shown["message"], "How to fix": shown["check"].map(how_to_fix),
-        }), hide_index=True, width="stretch")
+    if shown.empty:
+        st.html("<p class='fq'>No findings of the kinds chosen above.</p>")
     else:
-        heading = None
-        for _, row in shown.iterrows():
-            group = (SEVERITY_LABELS[row["severity"]] if group_by == "Severity"
-                     else sample_label(row["sample"]))
-            if group != heading:
-                heading = group
-                st.markdown(f"**{md_escape(group)}**")
-            finding_card(row, show_severity=group_by == "Sample")
+        st.html(webview.findings_list(shown, group_by or "Severity"))
 
 
-def show_report(name, result, theme_key):
-    record, findings, kin = result["record"], result["findings"], result["kin"]
-    df, mu, fit = kin["table"], kin["mu_max"], kin["logistic"]
-    organism, equipment, group, run_date = run_title(record, kin)
-    organism, equipment, group, run_date, name = map(md_escape, (organism, equipment, group, run_date, name))
-    st.caption(f"{organism} growth in {equipment} · {group} · {run_date} · {len(df)} samples · "
-               f"{df['t_min'].max():.0f} min run · {name}")
+def chart_panel(column, title, note, chart, alt):
+    """One on-screen chart under its title. chart: None when the record has no numbers for it."""
+    column.html(f"<div class='fq'><h2>{title}</h2><p class='fq-key'>{note}</p></div>")
+    if chart is not None:
+        column.altair_chart(chart, width="stretch", theme=None, alt=alt)
 
-    summary, findings_tab, kinetics_tab, process_tab, full_tab = st.tabs(
-        ["Summary", "Findings", "Growth kinetics", "Process & instruments", "Full report"], key="review_tabs")
 
-    with summary:
-        verdict_key, verdict_label, _, verdict_reason = verdict(findings)
-        banner = {"needs_review": (st.error, ":material/error:"),
-                  "pass_with_comments": (st.warning, ":material/rate_review:"),
-                  "pass": (st.success, ":material/check_circle:")}
-        show, icon = banner[verdict_key]
-        show(f"**{verdict_label}**  \n{verdict_reason}", icon=icon)
-        counts = findings["severity"].value_counts()
-        c = st.columns(4)
-        c[0].metric("Max specific growth rate", f"{mu['mu_max_per_h']:.2f} h⁻¹", border=True,
-                    help=f"Samples {mu['first_sample']}–{mu['last_sample']}, R² {mu['r2']:.3f}")
-        c[1].metric("Doubling time", f"{mu['doubling_time_min']:.0f} min", border=True, help="ln 2 / μmax")
-        c[2].metric("Maximum OD600", f"{fit['K_od']:.2f}", border=True, help=f"Logistic fit, R² {fit['r2']:.3f}")
-        c[3].metric("Findings", " / ".join(str(counts.get(k, 0)) for k in SEVERITY_LABELS), border=True,
-                    help="Critical / major / minor")
-        left, right = st.columns(2)
-        with left:
-            st.subheader("Key observations")
-            st.markdown(md_list(interpretation(findings, kin)))
-        with right:
-            st.subheader("Questions for review")
-            st.markdown(md_list(questions_for_review(findings, df), numbered=True))
+def growth_panel(findings, kin):
+    left_out = (" Hollow dots were read too close to the instrument's limit, so they are left out."
+                if kin["logistic"]["excluded_samples"] else "")
+    a, b = st.columns(2, gap="large")
+    chart_panel(a, "Growth curve", f"OD600 over time, with the logistic fit.{left_out}", live_charts.growth(kin),
+                "OD600 over time with the logistic fit")
+    chart_panel(b, "Where the growth rate comes from",
+                "On a log scale, exponential growth is a straight line. Its steepest stretch gives μmax.",
+                live_charts.ln_od(kin), "ln OD600 over time with the line that gives the growth rate")
+    a.html(webview.observations(findings, kin))
+    b.html(webview.rates_table(kin["rates"]))
+    st.html(webview.sample_table(kin["table"]))
 
-    with findings_tab:
-        findings_panel(findings)
 
-    with kinetics_tab:
-        for chart in ("growth_curve", "specific_growth_rate"):
-            st.image(render_png(ALL_CHARTS[chart], kin, theme_key), width="stretch")
-        st.subheader("Sample data")
-        st.dataframe(pd.DataFrame({
-            "Sample": df["sample"].map(lambda s: f"S{s}"), "Time (min)": df["t_min"].round(0),
-            "OD600": df["od600"].round(3), "pH probe": df["ph_probe"], "pH meter": df["ph_meter"],
-            "Wet pellet (mg)": (df["pellet_recomputed_g"] * 1000).round(1), "Note": df["od_flag"].str.capitalize(),
-        }), hide_index=True, width="stretch")
-        st.subheader("Growth rate between samples")
-        rates = kin["rates"]
-        st.dataframe(pd.DataFrame({
-            "From": rates["from_sample"].map(lambda s: f"S{s}"), "To": rates["to_sample"].map(lambda s: f"S{s}"),
-            "μ (h⁻¹)": rates["mu_per_h"].round(2), "pH at end": rates["ph_probe_end"],
-            "Phase": rates["phase"].str.capitalize(),
-        }), hide_index=True, width="stretch")
-
-    with process_tab:
-        for chart in ("ph", "pellet_vs_od"):
-            st.image(render_png(ALL_CHARTS[chart], kin, theme_key), width="stretch")
-
-    with full_tab:
-        st.caption(f"The downloadable report in the {THEMES[theme_key].label} theme.")
-        st.iframe(build_html_report(record, findings, kin, theme_key), height=REPORT_HEIGHT)
+def process_panel(kin):
+    df = kin["table"]
+    offset = (df["ph_probe"] - df["ph_meter"]).mean()
+    ph_note = ("No sample has a reading from both the probe and the bench meter." if pd.isna(offset) else
+               f"The probe reads {abs(offset):.2f} {'higher' if offset >= 0 else 'lower'} than the bench meter "
+               "on average.")
+    has_ph, has_pellet = df[["ph_probe", "ph_meter"]].notna().any(axis=None), df["pellet_recomputed_g"].notna().any()
+    a, b = st.columns(2, gap="large")
+    chart_panel(a, "pH during the run", ph_note, live_charts.ph(kin) if has_ph else None,
+                "pH from the bioreactor probe and the bench meter over time")
+    chart_panel(b, "Pellet weight against OD600",
+                "If the pellets measured cells, the dots would climb from left to right." if has_pellet else
+                "No pellet weight can be worked out from this record.",
+                live_charts.pellet(kin) if has_pellet else None, "Wet pellet weight against OD600 for each sample")

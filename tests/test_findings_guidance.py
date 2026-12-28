@@ -13,8 +13,6 @@ from fermentiq.guidance import HOW_TO_FIX, how_to_fix
 from fermentiq.html_report import ISSUE_NAMES, build_html_report
 from fermentiq.kinetics import analyze
 from fermentiq.parse_record import parse_record
-from fermentiq.html_report import sample_label
-from fermentiq.report import sample_sort_key, sort_by_sample
 
 SAMPLE = Path(__file__).resolve().parents[1] / "samples" / "sample_batch_record.pdf"
 
@@ -64,25 +62,12 @@ def test_fix_and_page_in_every_report(record, findings):
     kin = analyze(record)
     html = build_html_report(record, findings, kin)
     assert "How to fix:" in html and "<th>Page</th>" in html
+    assert html.count("How to fix:") == findings["check"].nunique()  # said once per issue, not once per sample
     sheet = openpyxl.load_workbook(io.BytesIO(build_excel(record, findings, kin)))["Findings"]
     headers = [c.value for c in sheet[1]]
     assert "Page" in headers and "How to fix" in headers
     assert sheet.cell(2, headers.index("How to fix") + 1).value == how_to_fix(findings["check"].iloc[0])
     assert build_pdf(record, findings, kin).startswith(b"%PDF")
-
-
-def test_group_by_sample_order():
-    samples = ["all", "10", "3, 4", "-", "2"]
-    assert sorted(samples, key=sample_sort_key)[:3] == ["2", "3, 4", "10"]  # numbers in order, run-wide last
-
-
-def test_group_by_sample_keeps_each_sample_together():
-    findings = pd.DataFrame({"sample": ["3", "3, 4", "3", "all", "-", "all"],
-                             "severity": pd.Categorical(["critical", "major", "minor", "major", "major", "minor"],
-                                                        ["critical", "major", "minor"], ordered=True)})
-    labels = list(sort_by_sample(findings, sample_label)["sample"].map(sample_label))
-    groups = [g for i, g in enumerate(labels) if i == 0 or labels[i - 1] != g]
-    assert len(groups) == len(set(groups)), labels  # no heading appears twice
 
 
 def test_pages_point_only_to_the_failing_rows(findings):

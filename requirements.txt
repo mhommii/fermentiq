@@ -1,4 +1,5 @@
 # What the app and the command line need (pinned so hosting installs exactly what was tested)
+altair==6.4.0  # the on-screen charts; streamlit installs it anyway, pinned so they don't change by surprise
 fpdf2==2.8.9
 matplotlib==3.11.2
 numpy==2.5.3

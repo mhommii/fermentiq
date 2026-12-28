@@ -8,12 +8,10 @@ from datetime import datetime
 from html import escape
 from pathlib import Path
 
-import pandas as pd
-
 from . import about
 from .charts import plot_growth, plot_ln_od, plot_pellet, plot_ph, render_png
 from .guidance import how_to_fix
-from .report import interpretation, questions_for_review, run_id, verdict
+from .report import interpretation, number, questions_for_review, run_id, verdict
 from .style import get_theme
 
 ISSUE_NAMES = {
@@ -129,9 +127,21 @@ ul.obs, ol.questions {{ margin: 0; padding-left: 20px; }}
 ul.obs li, ol.questions li {{ margin-bottom: 6px; }}
 .note {{ color: var(--muted); font-size: 12px; margin: 0 0 12px; }}
 footer {{ color: var(--muted); font-size: 12px; text-align: center; margin: 8px 0 32px; }}
-@media (max-width: 720px) {{
+@media screen and (max-width: 720px) {{  /* phones: a finding is a short block, not a cut-off table row */
+  main {{ margin: 12px auto; padding: 0 8px; }}
+  section, header {{ padding: 18px 16px; }}
   .cards {{ grid-template-columns: 1fr 1fr; }}
-  td.issue, td.values {{ width: auto; }}
+  .findings thead {{ display: none; }}
+  .findings, .findings tbody {{ display: block; }}
+  .findings tr {{ display: grid; grid-template-columns: auto auto 1fr; gap: 2px 10px; padding: 12px 0;
+    border-bottom: 1px solid var(--line); }}
+  .findings tr:last-child {{ border-bottom: none; }}
+  .findings td {{ display: block; width: auto; border: 0; padding: 0; }}
+  .findings td.page::before {{ content: "page "; }}
+  .findings td.issue {{ grid-column: 1 / -1; grid-row: 1; font-weight: 600; font-size: 14px; }}
+  .findings td.values, .findings td.why {{ grid-column: 1 / -1; }}
+  figure, .wide {{ overflow-x: auto; }}
+  figure img {{ min-width: 560px; }}  /* swipe sideways: shrunk to a phone's width the axis labels can't be read */
 }}
 @media print {{
   @page {{ size: A4; margin: 14mm; }}
@@ -151,6 +161,7 @@ def _chart(plot_fn, kin, alt, theme):
 
 
 def _findings_table(rows):
+    first = ~rows["check"].duplicated()  # the same issue in several samples: say how to fix it once
     body = "".join(
         f"<tr><td class='sample'>{escape(sample_label(r['sample']))}</td>"
         f"<td class='page'>{escape(str(r.get('page', '')))}</td>"
@@ -158,9 +169,11 @@ def _findings_table(rows):
         f"<td class='values'><span class='recorded'>{escape(str(r['recorded']))}</span>"
         f"<span class='arrow'>→</span><span class='expected'>{escape(str(r['expected']))}</span></td>"
         f"<td class='why'>{escape(str(r['message']))}"
-        f"<div class='fix'><b>How to fix:</b> {escape(how_to_fix(r['check']))}</div></td></tr>"
-        for _, r in rows.iterrows())
-    return ("<table><thead><tr><th>Sample</th><th>Page</th><th>Issue</th><th>Recorded → Expected</th>"
+        + (f"<div class='fix'><b>How to fix:</b> {escape(how_to_fix(r['check']))}</div>" if is_first else "")
+        + "</td></tr>"
+        for is_first, (_, r) in zip(first, rows.iterrows()))
+    return ("<table class='findings'><thead><tr><th>Sample</th><th>Page</th><th>Issue</th>"
+            "<th>Recorded → Expected</th>"
             f"<th>Why it matters and how to fix</th></tr></thead><tbody>{body}</tbody></table>")
 
 
@@ -179,18 +192,16 @@ def _findings_section(findings, t):
 
 
 def _sample_table(df):
-    def pellet_mg(value):
-        return "–" if pd.isna(value) else f"{value * 1000:.1f}"
-
     rows = "".join(
-        f"<tr><td>S{r['sample']}</td><td class='r'>{r['t_min']:.0f}</td><td class='r'>{r['od600']:.3f}</td>"
-        f"<td class='r'>{r['ph_probe']:.2f}</td><td class='r'>{r['ph_meter']:.2f}</td>"
-        f"<td class='r'>{pellet_mg(r['pellet_recomputed_g'])}</td>"
+        f"<tr><td>S{r['sample']}</td><td class='r'>{number(r['t_min'], 0)}</td>"
+        f"<td class='r'>{number(r['od600'], 3)}</td>"
+        f"<td class='r'>{number(r['ph_probe'], 2)}</td><td class='r'>{number(r['ph_meter'], 2)}</td>"
+        f"<td class='r'>{number(r['pellet_recomputed_g'] * 1000, 1)}</td>"
         f"<td class='flag'>{escape(r['od_flag'].capitalize())}</td></tr>"
         for _, r in df.iterrows())
-    return ("<table class='num-table'><thead><tr><th>Sample</th><th class='r'>Time (min)</th>"
+    return ("<div class='wide'><table class='num-table'><thead><tr><th>Sample</th><th class='r'>Time (min)</th>"
             "<th class='r'>OD600</th><th class='r'>pH probe</th><th class='r'>pH meter</th>"
-            f"<th class='r'>Wet pellet (mg)</th><th>Note</th></tr></thead><tbody>{rows}</tbody></table>")
+            f"<th class='r'>Wet pellet (mg)</th><th>Note</th></tr></thead><tbody>{rows}</tbody></table></div>")
 
 
 def _list_items(markdown_lines, tag):
