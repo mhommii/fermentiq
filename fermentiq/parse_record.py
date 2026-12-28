@@ -51,6 +51,7 @@ OD_COLUMNS = {
 }
 
 YELLOW = (1.0, 1.0, 0.0)
+SAMPLE_LABEL = re.compile(r"(\d{1,2})elpmaS")  # "Sample 12" stands beside its row from the bottom up: "21elpmaS"
 INITIALS_ONLY = re.compile(r"^[A-Z.\s,]*/[A-Z.\s,]*$")  # e.g. "AB/CD", "/EF GH", "/"
 NAN = float("nan")
 DAY = 24 * 60  # minutes
@@ -198,6 +199,25 @@ def is_signature_row(row):
     )
 
 
+def printed_samples(rows, date_column, before):
+    """The sample number of each entry row of a process or OD table, from the label printed beside it.
+
+    A label can be cut into pieces that stand in rows of their own. Where it can't be read, the number is the next
+    one after the row above; before: the last number on the page before.
+    """
+    labels = []
+    for row in rows:
+        if row[date_column] is not None and not is_signature_row(row):
+            labels.append("")
+        if labels:
+            labels[-1] += "".join("".join(cell or "" for cell in row[:date_column]).split())
+    samples = [before]
+    for label in labels:
+        match = SAMPLE_LABEL.fullmatch(label)
+        samples.append(int(match[1][::-1]) if match else samples[-1] + 1)
+    return samples[1:]
+
+
 def find_columns(header_row, keywords):
     """Map our field names to column positions using the header text."""
     positions = {}
@@ -206,7 +226,9 @@ def find_columns(header_row, keywords):
             if keyword.lower() in clean(cell).lower().replace("\n", " "):
                 positions[name] = i
                 break
-    return positions
+    # "Absorbance" is also in "Corrected Absorbance": two names for one column mean that a heading can't be read
+    found = list(positions.values())
+    return {name: at for name, at in positions.items() if found.count(at) == 1}
 
 
 def highlighted_choice(page, row_bbox):
@@ -313,7 +335,6 @@ def parse_record(pdf_path, source_name=None):
     """`pdf_path` can be a file path or an open file (e.g. an upload held in memory)."""
     process_rows, pellet_rows, od_rows, signatures, notes = [], [], [], [], []
     header_info = {}
-    counters = {"process": 0, "od": 0}
     last_sample = {"process": None, "pellet": None, "od": None}
 
     def add_signatures(table, sample, row, columns, page_no):
@@ -360,6 +381,12 @@ def parse_record(pdf_path, source_name=None):
             else:
                 continue
             cols = find_columns(rows[0], keywords)
+            lost = [keyword for name, keyword in keywords.items() if name not in cols]
+            if lost:
+                raise RecordError(f'page {page_no} has no "{lost[0]}" column. FermentIQ needs every column of the '
+                                  "BioFlo 120 form, under its printed heading")
+            if kind != "pellet":
+                samples = iter(printed_samples(rows[1:], cols["date"], last_sample[kind] or 0))
 
             for row, row_obj in zip(rows[1:], table.rows[1:]):
                 if is_signature_row(row):
@@ -386,8 +413,7 @@ def parse_record(pdf_path, source_name=None):
 
                 if row[cols["date"]] is None:  # a leftover piece of the rotated "Sample N" label
                     continue
-                counters[kind] += 1
-                sample = counters[kind]
+                sample = next(samples)
                 record = {"sample": sample, "page": page_no}
 
                 if kind == "process":
@@ -408,8 +434,8 @@ def parse_record(pdf_path, source_name=None):
         pages = " and ".join([", ".join(map(str, absent[:-1]))] * (len(absent) > 1) + [str(absent[-1])])
         raise RecordError(f"page{'s' * (len(absent) > 1)} {pages} of the record {'are' if len(absent) > 1 else 'is'} "
                           "missing from this file, so its samples can't be matched up. Save the whole record as one PDF")
-    missing = [name for name, rows in (("process", process_rows), ("pellet", pellet_rows), ("OD600", od_rows))
-               if not rows]
+    tables = {"process": process_rows, "pellet": pellet_rows, "OD600": od_rows}
+    missing = [name for name, rows in tables.items() if not rows]
     if missing:
         raise RecordError(f"this doesn't look like a BioFlo 120 batch record: no {', '.join(missing)} table found")
 
@@ -422,8 +448,20 @@ def parse_record(pdf_path, source_name=None):
         signatures=pd.DataFrame(signatures),
         notes=notes,
     ))
-    if not any(table["used"].any() for table in (record.process, record.pellets, record.od)):
+    taken = {sample for table in (record.process, record.pellets, record.od)
+             for sample in table.loc[table["used"], "sample"]}
+    if not taken:
         raise RecordError("this batch record is still empty: no sample has been filled in yet")
+    for name, rows in tables.items():  # with a row missing or there twice, readings would be lost or mixed up
+        listed = [row["sample"] for row in rows]
+        twice = [sample for sample in listed if listed.count(sample) > 1]
+        if twice:
+            raise RecordError(f"sample {twice[0]} is in the {name} table twice, so this file may hold two records. "
+                              "Upload each record as its own PDF")
+        lost = sorted(taken.difference(listed))
+        if lost:
+            raise RecordError(f"the {name} table has no row for sample {lost[0]}, though another table has readings "
+                              "for it. Save the whole record as one PDF and try again")
     return record
 
 

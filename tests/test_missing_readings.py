@@ -10,8 +10,8 @@ from edited_record import ALL_SAMPLES, FIELDS, SAMPLE, edited_pdf, edited_record
 from fermentiq.checks import READINGS, run_checks
 from fermentiq.html_report import build_html_report
 from fermentiq.kinetics import analyze
-from fermentiq.parse_record import (clock_to_minutes, dilution_factor, minutes_since_start, parse_record, time_to_minutes,
-                                    to_number)
+from fermentiq.parse_record import (clock_to_minutes, dilution_factor, minutes_since_start, parse_record, printed_samples,
+                                    time_to_minutes, to_number)
 from fermentiq.safe_parse import UploadRejected, parse_upload
 from fermentiq.settings import AnalysisSettings
 from fermentiq.webview import findings_list
@@ -246,6 +246,13 @@ def test_time_points_are_compared_without_a_clock_time(usual):
     assert results["left_out"][3] == "its time differs between pages"  # neither of the two is guessed to be right
 
 
+def test_the_clock_time_decides_which_page_is_wrong(usual):
+    wrong, right, place = "180 min on {} page", "143 min on {} page (clock: 144 min)", ("time_cross_page", "4", "time_point")
+    for table, page, other in (("process", "process", "OD"), ("od", "OD", "process")):
+        found = new_findings(edited_record((table, 4, "time_point", "T=180 min")), usual)
+        assert (*place, wrong.format(page), right.format(other), "1, 9") in found
+
+
 def test_other_ways_of_writing_change_no_result(usual):
     kin = analyze(parse_record(SAMPLE))
     record = edited_record(
@@ -295,6 +302,37 @@ def test_a_missing_page_is_named_instead_of_mixing_up_the_samples():
     findings = run_checks(notes_only)
     assert findings["severity"].value_counts().to_dict() == {"critical": 4, "major": 10, "minor": 12}
     assert findings.loc[findings["check"] == "pellet_calc", "page"].tolist() == ["4", "4", "6"]  # as printed on the form
+
+
+@pytest.mark.parametrize("page, field, reason", [
+    (3, "rpm", 'page 3 has no "Agitation" column'),
+    (6, "comments", 'page 6 has no "Comments" column'),
+    (9, "a_raw", 'page 9 has no "Absorbance" column'),  # not the corrected absorbance in its place
+    (3, "clock_time", "the process table has no row for sample 7, though another table has readings for it"),
+])
+def test_a_heading_that_cannot_be_read_is_named(page, field, reason):
+    with pytest.raises(UploadRejected, match=reason):
+        parse_upload(edited_pdf(("heading", page, field, "")), "x.pdf")
+
+
+def test_samples_have_the_number_printed_beside_them():
+    entry = [None, "", None, "02/10/26", "T=0"]
+    initials = [None, None, None, "Operator/Verifier\nPE /PI", None]
+    def beside(*letters, date=None):
+        return [None, "\n".join(letters), None, date, None]
+    whole = beside(*"7elpmaS", date="02/10/26")
+    in_pieces = [beside("0", date=""), beside(*"1elpma"), initials, beside("S")]
+    assert printed_samples([whole, initials, *in_pieces, entry, initials, whole], 3, before=0) == [7, 10, 11, 7]
+    assert printed_samples([entry, initials, entry], 3, before=6) == [7, 8]
+
+
+def test_one_record_never_has_a_sample_twice():
+    pdf = pymupdf.open(SAMPLE)
+    pdf.insert_pdf(pymupdf.open(SAMPLE), from_page=2, to_page=2)  # page 3 again, with no page number that can be read
+    pdf[-1].add_redact_annot(pdf[-1].search_for("Page 3 of 10")[0], fill=False)
+    pdf[-1].apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_NONE, graphics=pymupdf.PDF_REDACT_LINE_ART_NONE)
+    with pytest.raises(UploadRejected, match="sample 7 is in the process table twice"):
+        parse_upload(pdf.tobytes(), "x.pdf")
 
 
 def test_pages_in_another_order_give_the_same_findings():
