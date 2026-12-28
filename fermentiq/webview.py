@@ -21,6 +21,20 @@ QUOTED = {"pellet_calc", "pellet_negative", "copied_value", "gram_inconsistent",
           "initials_missing", "self_verified", "initials_unknown", "date_format", "units_in_value",
           "inconsistent_terms"}
 
+# The only script the page runs itself; it holds nothing from a record. Streamlit Cloud shows the app inside a page of
+# its own, and both of them note every change of address in the browser's history. One press of Back would only
+# change the address there, so when that happens the app takes its own step back too.
+BACK_BUTTON = """<script>
+if (window.parent !== window && !window.backButtonReady) {
+  window.backButtonReady = true;
+  const view = page => new URLSearchParams(page.location.search).get("view");
+  const goBackToo = () => { if (view(window.parent) !== view(window)) history.back(); };
+  try {
+    window.parent.addEventListener("popstate", () => setTimeout(goBackToo, 100));
+  } catch { /* the app stands in a page of another site, which it can't and needn't follow */ }
+}
+</script>"""
+
 STYLE = """<style>
 :root { --fq-paper: #f4f3ef; --fq-paper-ink: #1b2430; --fq-pen: #2456d6; --fq-mint: #3ee6b0; --fq-ink: #e6edf5;
   --fq-ink2: #a9b6c6; --fq-line: #22304a; }
@@ -32,6 +46,7 @@ STYLE = """<style>
   [data-testid="stHeaderLogoContainer"] { margin-left: max(2rem, calc((100vw - 1240px) / 2 + 2rem)); }
 }
 button[kind="primary"], button[kind="primary"] p, button[kind="primary"] span { color: #04261b; font-weight: 500; }
+[data-testid="stLayoutWrapper"]:has(> .st-key-back_button) { display: none; }  /* a script, nothing to see */
 .st-key-landing h1 { font-size: clamp(2.125rem, 1.4rem + 2.1vw, 3.125rem); line-height: 1.08;
   letter-spacing: -0.015em; text-wrap: balance; padding: 0 0 .75rem; }
 .st-key-landing .fq-lede { font-size: 1.125rem; line-height: 1.55; color: var(--fq-ink2); max-width: 34em; }
