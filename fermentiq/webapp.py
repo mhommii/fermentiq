@@ -26,10 +26,11 @@ from .safe_parse import MAX_PAGES, UNREADABLE, UploadRejected, parse_upload
 from .settings import GRAM_TYPES, AnalysisSettings
 from .style import DEFAULT_THEME, THEMES
 
-# anonymized public demo record (FERMENTIQ_SAMPLE_PDF lets tests point elsewhere)
+# anonymized public demo record (FERMENTIQ_SAMPLE_PDF lets tests point elsewhere). Visitors open the copy in static/.
 SAMPLE_PDF = Path(os.environ.get("FERMENTIQ_SAMPLE_PDF",
                                  Path(__file__).parents[1] / "samples" / "sample_batch_record.pdf"))
 SAMPLE_NAME = "Sample batch record (anonymized)"
+SAMPLE_LINK = "app/static/sample_batch_record.pdf"
 WORDMARK = Path(__file__).parents[1] / "static" / "wordmark.svg"
 DEFAULTS = AnalysisSettings()
 EDITABLE = ("organism", "gram_type", "pellet_volume_ml", "temp_setpoint_c", "temp_tolerance_c", "od_linear_limit",
@@ -72,7 +73,7 @@ def main(code_stamp):
 # ---------- what the buttons do ----------
 
 def numbered(names):
-    """Files with the same name get a number, so each can be picked in the menu: a.pdf, a.pdf (2)."""
+    """Files with the same name get a number, so they can be told apart in the list: a.pdf, a.pdf (2)."""
     return [name if names[:i].count(name) == 0 else f"{name} ({names[:i].count(name) + 1})"
             for i, name in enumerate(names)]
 
@@ -118,7 +119,8 @@ def sample_results(code_stamp):
 def analyse(key, name, data, settings, code_stamp, step=lambda text: None):
     """Check one record: {"record", "findings", "kin"} or {"error"}."""
     checked_with, result = state.analyses.get(key, (None, None))
-    if checked_with != settings:
+    unreadable = result and key not in state.records  # and it stays so, whatever the settings are
+    if checked_with != settings and not unreadable:
         try:
             if key not in state.records:  # checked and parsed in a separate, time-limited process
                 step("Checking it's a real, typed PDF and reading its pages")
@@ -147,15 +149,17 @@ def landing_page(code_stamp):
         if st.query_params.get("view") == "upload":  # a review that was refreshed: say why it is gone
             st.info("That review is no longer open, because FermentIQ doesn't keep files. "
                     "Please add your record again.", icon=":material/info:")
-        uploads = st.file_uploader("Your batch record PDF", type="pdf", accept_multiple_files=True,
-                                   key="landing_uploads")
+        uploads = st.file_uploader("Drop your batch record PDF here, or press Upload", type="pdf",
+                                   accept_multiple_files=True, key="landing_uploads")
         if uploads:
             label = "Check this record" if len(uploads) == 1 else f"Check these {len(uploads)} records"
             st.button(label, type="primary", key="submit", on_click=check_uploads, width="stretch")
         if SAMPLE_PDF.exists():
             st.button("Try the sample record", type="secondary" if uploads else "primary", key="try_sample",
                       on_click=open_sample, width="stretch")
-        st.caption(":material/lock: Your file is read in memory for this visit only. It is never saved or logged.")
+        st.caption(":material/description: FermentIQ reads the typed BioFlo 120 batch record. "
+                   f"[See the sample PDF]({SAMPLE_LINK})  \n"
+                   ":material/lock: Your file is read in memory for this visit only. It is never saved or logged.")
     with picture.container(key="picture"):
         slot = st.empty()
     found = {}
@@ -214,30 +218,50 @@ def settings_menu(changed):
 
 
 def review_page(sources, code_stamp):
-    chosen = 0
-    if len(sources) > 1:
-        chosen = st.selectbox("Record", range(len(sources)), format_func=lambda i: sources[i][1], key="which_record",
-                              width=520)
-    key, name, data = sources[chosen]
     settings = chosen_settings()
-    if key in state.records:
+    if all(key in state.analyses for key, _, _ in sources):
         page = st.container()  # already read: update in place, so open menus and tabs stay open
-        result = analyse(key, name, data, settings, code_stamp)
+        results = [analyse(*source, settings, code_stamp) for source in sources]
     else:
-        slot = st.empty()  # a new file: its progress takes the place of whatever was on the page
-        with slot.status("Checking the record", expanded=True):
-            result = analyse(key, name, data, settings, code_stamp, step=st.write)
+        slot = st.empty()  # new files: their progress takes the place of whatever was on the page
+        with slot.status("Checking the record", expanded=True) as progress:
+            if len(sources) == 1:
+                results = [analyse(*sources[0], settings, code_stamp, step=st.write)]
+            else:
+                results = []
+                for number, source in enumerate(sources, start=1):
+                    progress.update(label=f"Checking record {number} of {len(sources)}", expanded=True)
+                    results.append(analyse(*source, settings, code_stamp))
+                    st.write(f"{md_escape(source[1])}: {outcome(results[-1])}")
         page = slot.container()
     with page:
-        if "error" in result:
-            show_problem(name, result["error"])
+        chosen = record_list(sources, results) if len(sources) > 1 else 0
+        key, name, _ = sources[chosen]
+        if "error" in results[chosen]:
+            show_problem(name, results[chosen]["error"])
         else:
-            show_review(key, name, settings, result)
+            show_review(key, name, settings, results[chosen])
         footer()
 
 
+def outcome(result):
+    """One file's result in a few words, with what needs attention in bold: '**4 critical**, 10 major, 12 minor'."""
+    if "error" in result:
+        return "**Couldn't be checked**"
+    counts = result["findings"]["severity"].value_counts()
+    found = [f"{counts[key]} {key}" for key in SEVERITY_LABELS if counts.get(key)]
+    return ", ".join(f"**{text}**" if text.endswith("critical") else text for text in found) or "Nothing to correct"
+
+
+def record_list(sources, results):
+    """Several files: each with its result, so the one that needs attention stands out. Returns the chosen one."""
+    return st.radio(f"Your {len(sources)} records", range(len(sources)), key="which_record",
+                    format_func=lambda i: md_escape(sources[i][1]), width="stretch",
+                    captions=[outcome(result) for result in results])
+
+
 def check_another_button():
-    st.button("Check another record", icon=":material/upload_file:", key="check_another", on_click=check_another)
+    st.button("Check another", icon=":material/upload_file:", key="check_another", on_click=check_another)
 
 
 def show_problem(name, reason):
@@ -307,21 +331,26 @@ def findings_panel(findings):
         st.html(f"<p class='fq'>Nothing to correct: all {len(ISSUE_NAMES)} checks passed.</p>")
         return
     counts = findings["severity"].value_counts()
+    # the choices say what they do, so the names of the two rows are only read aloud
     with st.container(horizontal=True, gap="large", key="filters"):
         chosen = st.pills("Show", list(SEVERITY_LABELS), selection_mode="multi", default=["critical", "major"],
-                          key="severities", format_func=lambda k: f"{SEVERITY_LABELS[k]} {counts.get(k, 0)}")
-        group_by = st.pills("Group by", ["Severity", "Page", "Sample"], default="Severity", key="group_by")
+                          key="severities", format_func=lambda k: f"{SEVERITY_LABELS[k]} {counts.get(k, 0)}",
+                          label_visibility="collapsed")
+        group_by = st.pills("Group by", ["Severity", "Page", "Sample"], default="Severity", required=True,
+                            key="group_by", format_func=lambda name: f"By {name.lower()}",
+                            label_visibility="collapsed")
     shown = findings[findings["severity"].isin(chosen or [])]
     if shown.empty:
         st.html("<p class='fq'>No findings of the kinds chosen above.</p>")
     else:
-        st.html(webview.findings_list(shown, group_by or "Severity"))
+        st.html(webview.findings_list(shown, group_by))
 
 
 def chart_panel(column, title, name, kin, note, alt):
     """One on-screen chart under its title, or why there is none. name: as in charts.ALL_CHARTS."""
     drawn = name in charts_for(kin)
-    column.html(f"<div class='fq'><h2>{title}</h2><p class='fq-key'>{note if drawn else NO_CHART[name]}</p></div>")
+    column.html(f"<div class='fq fq-chart'><h2>{title}</h2>"
+                f"<p class='fq-key'>{note if drawn else NO_CHART[name]}</p></div>")
     if drawn:
         column.altair_chart(LIVE_CHARTS[name](kin), width="stretch", theme=None, alt=alt)
 

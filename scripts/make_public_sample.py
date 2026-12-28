@@ -3,7 +3,7 @@
     python scripts/make_public_sample.py ["data/private/raw/<record>.pdf"]
 
 Developer tool (needs PyMuPDF from requirements-dev.txt; the app doesn't use it). It writes
-samples/sample_batch_record.pdf with:
+samples/sample_batch_record.pdf, and the copy in static/ that visitors can open, with:
   * the logo image removed from every page (it carries the institution's name)
   * all document metadata removed (author, dates, XMP)
   * every set of initials replaced by a neutral code (PA, PB, ...), consistently across pages
@@ -13,6 +13,7 @@ Then it re-checks the output and refuses to keep it if anything identifying is l
 """
 
 import re
+import shutil
 import sys
 from pathlib import Path
 
@@ -25,6 +26,7 @@ from fermentiq.kinetics import analyze  # noqa: E402
 from fermentiq.parse_record import parse_record  # noqa: E402
 
 OUT = ROOT / "samples" / "sample_batch_record.pdf"
+COPY = ROOT / "static" / OUT.name
 PUBLIC_GROUP = "Group A"
 
 
@@ -146,6 +148,7 @@ def main():
     if problems:
         OUT.unlink()
         sys.exit("Sample NOT created:\n  " + "\n  ".join(problems))
+    shutil.copyfile(OUT, COPY)
     print(f"Created {OUT.relative_to(ROOT)}: {len(codes)} people replaced with codes, logo, metadata, "
           "group name and notes removed; measurements and findings unchanged.")
 

@@ -211,7 +211,8 @@ def test_rows_closed_with_na_are_fine_and_a_date_alone_is_no_sample(usual):
 
 def test_a_blank_date_is_named(usual):
     record = edited_record(("process", 4, "date", ""))
-    assert new_findings(record, usual) == [("date_format", "4, 9", "date", "2/10/26, blank", "DD/MM/YY", "1, 3")]
+    assert new_findings(record, usual) == [("date_format", "4, 9", "date", "2/10/26, blank", "in the form DD/MM/YY",
+                                            "1, 3")]
 
 
 def test_a_blank_cell_is_not_also_missing_initials(usual):

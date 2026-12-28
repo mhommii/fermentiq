@@ -9,7 +9,7 @@ import pytest
 
 from fermentiq import webview
 from fermentiq.checks import CORRECTED, is_correction, run_checks
-from fermentiq.html_report import ISSUE_NAMES, run_title
+from fermentiq.html_report import ISSUE_NAMES, SEVERITY_MEANINGS, run_title
 from fermentiq.kinetics import analyze
 from fermentiq.parse_record import parse_record
 
@@ -68,11 +68,13 @@ def test_every_finding_is_listed_once_however_it_is_grouped(review, group_by):
     _, findings, _ = review
     html = webview.findings_list(findings, group_by)
     assert html.count("<li>") == len(findings)
-    assert sum(int(n) for n in re.findall(r"<span>(\d+) findings?</span></header>", html)) == len(findings)
+    heads = [text(head) for head in re.findall(r"<header>(.*?)</header>", html)]
+    assert sum(int(re.search(r"(\d+) findings?", head)[1]) for head in heads) == len(findings)
     headings = [text(h) for h in re.findall(r"<h2>(.*?)</h2>", html)]
     assert len(headings) == len(set(headings))
     if group_by == "Severity":
         assert headings == ["Critical", "Major", "Minor"]
+        assert all(head.endswith(f": {meaning}") for head, meaning in zip(heads, SEVERITY_MEANINGS.values()))
     else:  # in the order of the record, with whatever spans several pages or samples at the end
         numbers = [int(h.split()[1]) for h in headings[:-1]]
         assert numbers == sorted(numbers) and headings[-1].startswith("Several")

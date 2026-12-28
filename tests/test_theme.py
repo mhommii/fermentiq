@@ -46,7 +46,8 @@ def test_fonts_are_served_by_the_app():
         assert (ROOT / face["url"].removeprefix("app/")).exists()
 
 
-def test_public_folder_holds_only_fonts_and_the_name():
-    # everything in static/ can be opened by anyone, so nothing else belongs there
+def test_public_folder_holds_only_fonts_the_name_and_the_sample():
+    # everything in static/ can be opened by anyone, so nothing else belongs there. The sample is public already.
     files = {str(path.relative_to(ROOT / "static")) for path in (ROOT / "static").rglob("*") if path.is_file()}
-    assert {name for name in files if not name.endswith(".woff2")} == {"wordmark.svg", "fonts/OFL.txt"}
+    others = {name for name in files if not name.endswith(".woff2")}
+    assert others == {"wordmark.svg", "fonts/OFL.txt", "sample_batch_record.pdf"}

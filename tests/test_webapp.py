@@ -14,7 +14,7 @@ from fermentiq import webview
 from fermentiq.about import GITHUB_URL, LINKEDIN_URL
 from fermentiq.checks import run_checks
 from fermentiq.exports import build_excel, build_pdf
-from fermentiq.html_report import ISSUE_NAMES, build_html_report
+from fermentiq.html_report import ISSUE_NAMES, SEVERITY_LABELS, SEVERITY_MEANINGS, build_html_report
 from fermentiq.kinetics import analyze
 from fermentiq.parse_record import parse_record
 
@@ -98,6 +98,15 @@ def test_landing_page_lists_every_check_with_the_samples_results(app, record):
     for check, rows in findings.groupby("check"):
         assert f"<span>{escape(ISSUE_NAMES[check])}</span><span class='marks'>" in page(app)
         assert f"{len(rows)} {rows['severity'].iloc[0]} in the sample" in page(app)
+    for severity, label in SEVERITY_LABELS.items():  # and what each mark means
+        assert f"</span>{label}: {SEVERITY_MEANINGS[severity]}</li>" in page(app)
+
+
+def test_a_newcomer_can_see_the_form_before_uploading(app):
+    """The link opens a copy of the sample, because Streamlit only gives out files from static/."""
+    link = "app/static/sample_batch_record.pdf"
+    assert any(f"[See the sample PDF]({link})" in caption.value for caption in app.caption)
+    assert (ROOT / "static" / Path(link).name).read_bytes() == SAMPLE.read_bytes()
 
 
 def test_sample_record_opens_and_the_landing_page_comes_back(app):
@@ -221,6 +230,7 @@ def test_the_findings_are_shown_whatever_the_growth_results_are(app, name, figur
     findings = run_checks(record)
     open_sample(app, record)
     panel = re.search(r"<dl class='fq-figures'>(.*?)</dl>", page(app))[1]
+    panel = re.sub(r"</?span[^>]*>", "", panel)
     values = re.findall(r"<dd class='value'>(.*?)</dd><dd class='note'>(.*?)</dd>", panel)
     assert [f"{value} {note}" for value, note in values] == list(figures)
     assert page(app).count("<li><span class='who'>") == findings["severity"].isin(["critical", "major"]).sum() > 0
@@ -258,13 +268,43 @@ def test_a_file_without_od600_readings_is_reviewed(app):
 
 def test_files_with_the_same_name_can_both_be_opened(app):
     upload(app, ("record.pdf", SAMPLE.read_bytes()), ("record.pdf", other_pdf()))
-    menu = app.selectbox(key="which_record")
-    assert menu.options == ["record.pdf", "record.pdf (2)"]
+    menu = app.radio(key="which_record")
+    assert [plain(option) for option in menu.options] == ["record.pdf", "record.pdf (2)"]
     assert "Needs review" in page(app)
-    menu.select("record.pdf (2)").run()
+    menu.set_value(1).run()
     assert "This file couldn't be checked" in page(app) and "record.pdf (2)" in page(app)
     assert plain(app.error[0].value) == ("This doesn't look like a BioFlo 120 batch record: no process, pellet, "
                                          "OD600 table found.")
+
+
+def test_several_files_are_listed_with_their_results(app, monkeypatch):
+    webapp, read, said = sys.modules["fermentiq.webapp"], [], []
+    parse, write = webapp.parse_upload, webapp.st.write
+    monkeypatch.setattr(webapp, "parse_upload", lambda data, name: read.append(name) or parse(data, name))
+    monkeypatch.setattr(webapp.st, "write", lambda text: said.append(plain(text)) or write(text))
+    upload(app, ("a.pdf", SAMPLE.read_bytes()), ("b.pdf", other_pdf()))
+    menu = app.radio(key="which_record")
+    results = ["**4 critical**, 10 major, 12 minor", "**Couldn't be checked**"]
+    assert menu.label == "Your 2 records" and list(menu.proto.captions) == results
+    assert said == [f"a.pdf: {results[0]}", f"b.pdf: {results[1]}"]  # shown one by one while they are checked
+    app.number_input(key="set_od_warning_level").set_value(0.85).run()  # one more reading is above this limit
+    assert app.radio(key="which_record").proto.captions[0] == "**4 critical**, 11 major, 12 minor"
+    app.radio(key="which_record").set_value(1).run()
+    assert "This file couldn't be checked" in page(app)
+    assert read == ["a.pdf", "b.pdf"]  # each file is read once, also one that can't be
+
+
+def test_a_single_file_needs_no_list(app):
+    upload(app, ("a.pdf", other_pdf()))
+    assert not app.radio and "This file couldn't be checked" in page(app)
+
+
+@pytest.mark.parametrize("severities, words", [
+    (["critical", "minor", "minor"], "**1 critical**, 2 minor"), (["major"], "1 major"), ([], "Nothing to correct")])
+def test_a_result_in_a_few_words(record, severities, words):
+    from fermentiq.webapp import outcome
+    findings = run_checks(record).head(len(severities)).assign(severity=severities)
+    assert outcome({"findings": findings}) == words
 
 
 def test_the_back_button_script_is_the_only_one(app, record):
@@ -298,17 +338,20 @@ def test_web_addresses_in_a_record_never_become_links(app, record):
     assert not links(app)
 
 
-def test_a_web_address_in_a_file_name_never_becomes_a_link(app):
-    name = "see http://evil.example me@evil.example.pdf"
-    upload(app, (name, other_pdf()))
+def test_a_web_address_in_a_file_name_never_becomes_a_link(app, monkeypatch):
+    name, said = "see http://evil.example me@evil.example.pdf", []
+    monkeypatch.setattr(sys.modules["fermentiq.webapp"].st, "write", said.append)
+    upload(app, (name, other_pdf()), (name, SAMPLE.read_bytes()))
     assert name in page(app)
     assert not links(app)
+    assert len(said) == 2 and not any(BECOMES_A_LINK.search(plain(text)) for text in said)
 
 
 def shown(app):
     """Every text the page passes to Markdown."""
     kinds = ("markdown", "caption", "title", "header", "subheader", "error", "warning", "info", "success")
-    return [element.value for kind in kinds for element in getattr(app, kind)]
+    return ([element.value for kind in kinds for element in getattr(app, kind)]
+            + [text for menu in app.radio for text in (*menu.options, *menu.proto.captions)])
 
 
 def plain(text):
