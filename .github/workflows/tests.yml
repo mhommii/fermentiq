@@ -27,4 +27,8 @@ jobs:
       - name: Tests
         run: python -m pytest -q
       - name: Dependency audit
-        run: pip install pip-audit && pip-audit -r requirements-dev.txt --vulnerability-service pypi
+        # The one exception: CVE-2026-137940, a crash in Pillow's ImageMath, which nothing here uses. No fixed Pillow
+        # exists yet (28 Dec 2026). When one does, raise the pin in requirements.txt and delete --ignore-vuln.
+        run: >-
+          pip install pip-audit &&
+          pip-audit -r requirements-dev.txt --vulnerability-service pypi --ignore-vuln CVE-2026-137940
