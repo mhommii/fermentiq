@@ -1,15 +1,29 @@
-"""The app's own HTML pieces, with their styles. Every function returns a string for st.html.
+"""The app's own HTML pieces: verdict, findings list, tables and the index of checks, with their styles.
 
-Text that can come from a PDF goes through e() (html.escape).
+Every function returns a string for st.html. Text that can come from a PDF goes through e() (html.escape).
+Two looks carry meaning on every page:
+  * paper: words and numbers that are written in the batch record, in a typed serif on a light background. A wrong
+    number is struck through with one line and stays readable, the way a paper record is corrected.
+  * plain text on the dark page: what FermentIQ worked out.
 """
 
+import re
 from html import escape
 
-from .checks import CHECK_TABLES
+from .checks import CHECK_TABLES, is_correction, page_span
+from .guidance import how_to_fix
 from .html_report import ISSUE_NAMES, SEVERITY_LABELS
+from .report import interpretation, number, questions_for_review, verdict
+
+# Checks whose "recorded" text is copied from the record. The others describe what was found ("nothing selected").
+QUOTED = {"pellet_calc", "pellet_negative", "copied_value", "gram_inconsistent", "od_not_diluted", "od_near_saturation",
+          "od_corrected_missing", "od_corrected_calc", "od_corrected_na", "time_vs_clock", "temp_deviation",
+          "initials_missing", "self_verified", "initials_unknown", "date_format", "units_in_value",
+          "inconsistent_terms"}
 
 STYLE = """<style>
-:root { --fq-mint: #3ee6b0; --fq-ink: #e6edf5; --fq-ink2: #a9b6c6; --fq-line: #22304a; }
+:root { --fq-paper: #f4f3ef; --fq-paper-ink: #1b2430; --fq-pen: #2456d6; --fq-mint: #3ee6b0; --fq-ink: #e6edf5;
+  --fq-ink2: #a9b6c6; --fq-line: #22304a; }
 
 /* page frame */
 [data-testid="stMainBlockContainer"] { max-width: 1240px; margin-inline: auto; padding-bottom: 3rem; }
@@ -23,6 +37,7 @@ button[kind="primary"], button[kind="primary"] p, button[kind="primary"] span { 
 .st-key-landing .fq-lede { font-size: 1.125rem; line-height: 1.55; color: var(--fq-ink2); max-width: 34em; }
 .st-key-picture { min-height: 580px; }
 @media (min-width: 901px) { .st-key-pitch { padding-top: 2.5rem; } }
+.st-key-filters { row-gap: .75rem; padding-bottom: .75rem; }
 
 /* shared */
 .fq { color: var(--fq-ink); font-size: 1rem; line-height: 1.5; }
@@ -37,6 +52,60 @@ button[kind="primary"], button[kind="primary"] p, button[kind="primary"] span { 
 .fq-mark.critical { background: #d03b3b; border-radius: 1px; transform: rotate(45deg); }
 .fq-mark.major { background: #ec835a; }
 .fq-mark.minor { background: none; border: 2px solid #fab219; }
+.fq-paper { display: inline-block; background: var(--fq-paper); color: var(--fq-paper-ink); padding: 0 .45em;
+  border-radius: 2px; font-family: "Times New Roman", "Liberation Serif", Tinos, serif; font-size: 1.0625rem;
+  line-height: 1.5; overflow-wrap: anywhere; }
+.fq-struck { text-decoration: line-through 1.5px var(--fq-pen); }
+
+/* top of a review */
+.st-key-review_top > :first-child { flex: 1 1 20rem; min-width: 0; }
+.fq-title h1 { font-size: 2.25rem; font-weight: 700; line-height: 1.15; letter-spacing: -0.01em; }
+.fq-title p { color: var(--fq-ink2); margin-top: .3rem; overflow-wrap: anywhere; }
+.fq-result { display: grid; grid-template-columns: 5fr 6fr; gap: 2.5rem; align-items: end; padding: .5rem 0 1.5rem; }
+.fq h2.fq-call { font-size: 1.875rem; font-weight: 700; display: flex; align-items: center; gap: .8rem; }
+.fq-call .fq-mark { width: 1rem; height: 1rem; }
+.fq-call .fq-mark.critical { margin: 0 .1rem 0 .2rem; }
+.fq-result p { color: var(--fq-ink2); margin-top: .4rem; max-width: 32em; }
+/* names, values and notes share three rows, so the values stay level when a name needs two lines */
+.fq-figures { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 1.5rem; }
+.fq-figures > div { display: grid; grid-row: span 3; grid-template-rows: subgrid; }
+.fq-figures dt { align-self: end; }
+.fq-figures dt, .fq-figures .note { color: var(--fq-ink2); font-size: .9375rem; font-weight: 400; }
+.fq-figures .value { font-size: 1.875rem; font-weight: 500; line-height: 1.25; white-space: nowrap; }
+
+/* findings: entries on the left, the reason and the fix on the right */
+.fq-group + .fq-group { margin-top: 2.5rem; }
+.fq-group > header { display: flex; align-items: center; gap: .6rem; padding-bottom: .6rem; }
+.fq-group > header span:last-child { color: var(--fq-ink2); }
+.fq-issue { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem 3rem; border-top: 1px solid var(--fq-line);
+  padding: 1rem 0 1.1rem; }
+.fq-issue h3 span { color: var(--fq-ink2); font-weight: 400; font-size: .9375rem; margin-left: .6rem; }
+.fq-issue h3 .fq-mark { margin: 0 .45rem 0 0; }
+.fq-entries { list-style: none; }
+.fq-entries li { display: grid; grid-template-columns: 4rem 6.25rem minmax(0, 1fr); margin: 0; padding: .4rem 0 0;
+  font-size: 1rem; }
+.fq-entries .who { font-weight: 500; overflow-wrap: anywhere; }
+.fq-entries .page, .fq-entries .why, .fq-entries .be, .fq-advice .why { color: var(--fq-ink2); }
+.fq-entries .why { display: block; margin-top: .1rem; }
+.fq-entries .be { margin: 0 .3em 0 .45em; }
+.fq-entries .right { color: var(--fq-mint); font-weight: 500; margin-left: .3em; }
+.fq-entries .values, .fq-advice { overflow-wrap: anywhere; }
+.fq-advice p + p { margin-top: .4rem; }
+.fq-advice b { font-weight: 500; color: var(--fq-mint); }
+
+/* lists and number tables */
+.fq-list { max-width: 44em; }
+.fq h2 + ul, .fq h2 + ol, .fq h2 + .fq-scroll { margin-top: .75rem; }
+.fq .fq-list li { margin: 0 0 .7em 1.25em; padding-left: .25em; font-size: 1rem; }
+.fq-scroll { overflow-x: auto; }
+.fq table { border-collapse: collapse; width: 100%; margin: 0; border: 0; font-variant-numeric: tabular-nums;
+  font-size: 1rem; }
+.fq th, .fq td { border: 0; text-align: left; font-weight: 400; white-space: nowrap; }
+.fq th { color: var(--fq-ink2); font-size: .9375rem; padding: 0 1.25rem .4rem 0; }
+.fq td { border-top: 1px solid var(--fq-line); padding: .4rem 1.25rem .4rem 0; }
+.fq .r { text-align: right; }
+.fq td:last-child { color: var(--fq-ink2); }
+.fq td:last-child, .fq th:last-child { width: 34%; padding-right: 0; }
 
 /* rest of the landing page */
 .fq-key { color: var(--fq-ink2); margin-top: .35rem !important; }
@@ -52,9 +121,19 @@ button[kind="primary"], button[kind="primary"] p, button[kind="primary"] span { 
 .fq-two p { color: var(--fq-ink2); margin-top: .4rem; max-width: 36em; }
 .fq-foot { border-top: 1px solid var(--fq-line); padding-top: 1.25rem; color: var(--fq-ink2); }
 
-@media (max-width: 900px) { .fq-checks { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 900px) {
+  .fq-result { grid-template-columns: 1fr; gap: 1.25rem; }
+  .fq-checks { grid-template-columns: 1fr 1fr; }
+  .fq-issue { grid-template-columns: 1fr; }
+}
 @media (max-width: 640px) {
+  .fq-title h1 { font-size: 1.75rem; }
+  .fq-figures { column-gap: .9rem; }
+  .fq-figures .value { font-size: 1.375rem; }
+  .fq-figures dt, .fq-figures .note { font-size: .875rem; line-height: 1.35; }
   .st-key-picture { margin-top: -2rem; min-height: 540px; }
+  .fq-entries li { grid-template-columns: 4rem minmax(0, 1fr); }
+  .fq-entries .values { grid-column: 1 / -1; margin-top: .15rem; }
   .fq-checks, .fq-two { grid-template-columns: 1fr; }
 }
 </style>"""
@@ -67,6 +146,155 @@ def e(value):
 def mark(severity):
     return f"<span class='fq-mark {e(severity or '')}'></span>"
 
+
+def sample_short(sample):
+    """'1, 2, 3, 5' -> 'S1–S3, S5'; run-wide findings -> 'Run', the first page -> 'Record'."""
+    text = str(sample)
+    if not re.fullmatch(r"\d+(, \d+)*", text):
+        return {"all": "Run", "-": "Record"}.get(text, text)
+    return re.sub(r"\d+", lambda number: f"S{number[0]}", page_span(text.split(", ")))
+
+
+def pages(text):
+    text = str(text)
+    return f"page{'' if text.isdigit() else 's'} {text}"
+
+
+# ---------- top of a review ----------
+
+def species(name):
+    """The species in italics, the way biologists write it: 'E. coli K-12' -> <i>E. coli</i> K-12."""
+    match = re.match(r"([A-Z](?:\.|[a-z]+) [a-z]+)(.*)", name, re.S)
+    return f"<i>{e(match[1])}</i>{e(match[2])}" if match else e(name)
+
+
+def report_title(title, file_name, samples, minutes):
+    """title: (organism, equipment, group, run date), from html_report.run_title."""
+    organism, equipment, group, run_date = title
+    equipment = " ".join(w.capitalize() if w.isupper() and len(w) > 4 else w for w in equipment.split())
+    heading = ", ".join(part for part in (group, run_date) if part) or "Batch record"
+    return (f"<div class='fq fq-title'><h1>{e(heading)}</h1><p>{species(organism)} in a {e(equipment)}, "
+            f"{samples} samples over {minutes:.0f} minutes. File: {e(file_name)}</p></div>")
+
+
+def problem_title(file_name):
+    return f"<div class='fq fq-title'><h1>This file couldn't be checked</h1><p>{e(file_name)}</p></div>"
+
+
+def result_panel(findings, kin):
+    """The overall verdict and the three key numbers."""
+    mu, fit = kin["mu_max"], kin["logistic"]
+    _, label, severity, reason = verdict(findings)
+    figures = [
+        ("Growth rate, μmax", f"{mu['mu_max_per_h']:.2f} h⁻¹",
+         f"S{mu['first_sample']}–S{mu['last_sample']}, R² {mu['r2']:.3f}"),
+        ("Doubling time", f"{mu['doubling_time_min']:.0f} min", "ln 2 ÷ μmax"),
+        ("Maximum OD600", f"{fit['K_od']:.2f}", f"logistic fit, R² {fit['r2']:.3f}")]
+    cells = "".join(f"<div><dt>{name}</dt><dd class='value'>{value}</dd><dd class='note'>{note}</dd></div>"
+                    for name, value, note in figures)
+    return (f"<section class='fq fq-result'><div><h2 class='fq-call'>{mark(severity)}{e(label)}</h2>"
+            f"<p>{e(reason)}</p></div><dl class='fq-figures'>{cells}</dl></section>")
+
+
+# ---------- findings ----------
+
+def _entry(row, why):
+    """Where a finding is, what the record says and what it should be. why: also give the reason."""
+    recorded, corrected = str(row["recorded"]), is_correction(row)
+    if row["check"] in QUOTED and recorded != "blank":
+        recorded = f"<span class='fq-paper{' fq-struck' if corrected else ''}'>{e(recorded)}</span>"
+    else:
+        recorded = f"<span>{e(recorded)}</span>"
+    # a wrong number is struck through with the right one beside it, so "should be" is only read aloud
+    should_be, right = ("be fq-sr", "right") if corrected else ("be", "")
+    reason = f"<span class='why'>{e(row['message'])}</span>" if why else ""
+    return (f"<li><span class='who'>{e(sample_short(row['sample']))}</span> "
+            f"<span class='page'>{e(pages(row['page']))}</span> "
+            f"<span class='values'>{recorded} <span class='{should_be}'>should be</span> "
+            f"<span class='{right}'>{e(row['expected'])}</span>{reason}</span></li>")
+
+
+def _issue(rows, name_severity):
+    """One problem: every sample it was found in, then why it matters and the fix, each said once."""
+    check, severity = rows["check"].iloc[0], str(rows["severity"].iloc[0])
+    one_reason = rows["message"].nunique() == 1
+    label = f"<span>{mark(severity)}{SEVERITY_LABELS[severity]}</span>" if name_severity else ""
+    reason = f"<p class='why'>{e(rows['message'].iloc[0])}</p>" if one_reason else ""
+    entries = "".join(_entry(row, why=not one_reason) for _, row in rows.iterrows())
+    return (f"<article class='fq-issue'><div><h3>{e(ISSUE_NAMES.get(check, check))}{label}</h3>"
+            f"<ul class='fq-entries'>{entries}</ul></div>"
+            f"<div class='fq-advice'>{reason}<p><b>How to fix</b> {e(how_to_fix(check))}</p></div></article>")
+
+
+def findings_list(shown, group_by="Severity"):
+    """The findings under one heading per severity, page or sample. An issue in several samples is one entry."""
+    if group_by == "Severity":
+        groups = [(f"{mark(key)}<h2>{label}</h2>", shown[shown["severity"] == key])
+                  for key, label in SEVERITY_LABELS.items()]
+    else:
+        # what is on page 4 stays together; findings about several pages (or samples) come last, under one heading
+        where = shown[group_by.lower()].astype(str)
+        single = sorted({w for w in where if w.isdigit()}, key=int)
+        rest = "Several pages" if group_by == "Page" else "Several samples or the whole run"
+        groups = [(f"<h2>{group_by} {w}</h2>", shown[where == w]) for w in single]
+        groups.append((f"<h2>{rest}</h2>", shown[~where.isin(single)]))
+    parts = []
+    for heading, rows in groups:
+        if len(rows):
+            count = f"{len(rows)} finding{'s' if len(rows) != 1 else ''}"
+            issues = "".join(_issue(issue, group_by != "Severity") for _, issue in rows.groupby("check", sort=False))
+            parts.append(f"<section class='fq-group'><header>{heading}<span>{count}</span></header>{issues}</section>")
+    return f"<div class='fq'>{''.join(parts)}</div>"
+
+
+# ---------- lists and tables ----------
+
+def _items(lines):
+    """'- item' or '1. item' lines from report.py as list items (same split as the full report)."""
+    items = (line.lstrip("-0123456789. ").strip() for line in lines.splitlines())
+    return "".join(f"<li>{e(item)}</li>" for item in items if item)
+
+
+def questions(findings, df):
+    text = questions_for_review(findings, df)
+    body = (f"<p class='fq-key'>{e(text)}</p>" if text.startswith("None")
+            else f"<ol class='fq-list'>{_items(text)}</ol>")
+    return f"<div class='fq'><h2>Questions to settle with the team</h2>{body}</div>"
+
+
+def observations(findings, kin):
+    return (f"<div class='fq'><h2>What the run shows</h2>"
+            f"<ul class='fq-list'>{_items(interpretation(findings, kin))}</ul></div>")
+
+
+def _table(title, heads, rows):
+    """heads: (name, right-aligned?) per column; rows: the text of each cell."""
+    def line(tag, texts):
+        cells = (f"<{tag}{' class=r' if right else ''}>{e(text)}</{tag}>" for text, (_, right) in zip(texts, heads))
+        return f"<tr>{''.join(cells)}</tr>"
+    return (f"<div class='fq'><h2>{e(title)}</h2>"
+            f"<div class='fq-scroll' tabindex='0' role='region' aria-label='{e(title)}'><table>"
+            f"<thead>{line('th', [name for name, _ in heads])}</thead>"
+            f"<tbody>{''.join(line('td', row) for row in rows)}</tbody></table></div></div>")
+
+
+def sample_table(df):
+    heads = [("Sample", False), ("Time (min)", True), ("OD600", True), ("pH probe", True), ("pH meter", True),
+             ("Wet pellet (mg)", True), ("Note", False)]
+    return _table("Sample data", heads, [
+        (f"S{r['sample']}", number(r["t_min"], 0), number(r["od600"], 3), number(r["ph_probe"], 2),
+         number(r["ph_meter"], 2), number(r["pellet_recomputed_g"] * 1000, 1), r["od_flag"].capitalize())
+        for _, r in df.iterrows()])
+
+
+def rates_table(rates):
+    heads = [("Interval", False), ("μ (h⁻¹)", True), ("pH at end", True), ("Phase", False)]
+    return _table("Growth rate between samples", heads, [
+        (f"S{r['from_sample']} to S{r['to_sample']}", number(r["mu_per_h"], 2), number(r["ph_probe_end"], 2),
+         r["phase"].capitalize()) for _, r in rates.iterrows()])
+
+
+# ---------- landing page ----------
 
 TABLE_NAMES = {"process": "Process table", "pellet": "Pellet and Gram stain table", "od": "OD600 table",
                "": "Initials, dates and header"}

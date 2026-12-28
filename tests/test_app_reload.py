@@ -23,16 +23,16 @@ def test_app_reloads_stale_package_modules(keep_loaded_modules):
     import fermentiq
     import fermentiq.report as report
 
-    # pretend the server still holds an older report.py, from before sort_by_sample existed
-    stale_function = report.sort_by_sample
-    del report.sort_by_sample
+    # pretend the server still holds an older report.py, from before run_id existed
+    stale_function = report.run_id
+    del report.run_id
     fermentiq.code_stamp = ("an older deploy",)
     try:
         app = AppTest.from_file(str(APP), default_timeout=60).run()
         assert not app.exception, app.exception
         assert app.button(key="try_sample").label == "Try the sample record"  # the landing page rendered
     finally:
-        report.sort_by_sample = stale_function
+        report.run_id = stale_function
 
 
 def test_the_process_that_reads_a_pdf_does_not_run_the_app_again():

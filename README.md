@@ -36,6 +36,13 @@ Turning the same record into growth kinetics usually means retyping it into a sp
 - μmax from the steepest straight stretch of ln(OD600), plus doubling time
 - Logistic growth fit (maximum OD), growth phase for each interval, alongside pH
 
+**The review page**
+- An overall verdict and the key numbers, then every finding with its page, the right value and how to fix it,
+  grouped by severity, page or sample
+- Questions to settle with the team, charts that show a sample's values when you point at it, and the full report
+
+![The review of the sample record: verdict, growth rate, and wrong pellet weights with the right ones beside them](docs/review-page.png)
+
 **Reports**
 - Five themes: Classic, Dark, Print (black & white), Lab / clinical, Modern tech. Each restyles both the
   page and the charts, and all chart palettes are checked for colorblind safety.
@@ -74,15 +81,16 @@ python -m fermentiq "record.pdf" --theme lab
 ## Project layout
 ```
 app.py                         starts the web app and loads the current code
-fermentiq/webapp.py            the app's pages (landing page with upload box, tabs, themes, downloads)
+fermentiq/webapp.py            the app's pages (landing page with upload box, review, settings, downloads)
 fermentiq/webview.py           the app's own HTML pieces and their styles
+fermentiq/live_charts.py       the four charts on the review page, drawn by the browser
 fermentiq/hero.py              the landing page's 3D picture, drawn from the sample's real results
 fermentiq/parse_record.py      PDF -> structured tables (keeps raw text for GDP checks)
 fermentiq/checks.py            data-integrity and GDP checks -> findings
 fermentiq/kinetics.py          μmax, doubling time, logistic fit, phases
 fermentiq/settings.py          adjustable analysis settings
 fermentiq/style.py             report themes
-fermentiq/charts.py            the four charts, drawn in any theme
+fermentiq/charts.py            the same four charts as images for the reports, drawn in any theme
 fermentiq/html_report.py       themed HTML report
 fermentiq/exports.py           PDF, Excel and chart-image downloads
 static/                        the only public folder: the font files and the FermentIQ name

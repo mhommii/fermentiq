@@ -59,6 +59,11 @@ def open_sample(app, record):
     assert not app.exception, app.exception
 
 
+def page(app):
+    """All of the app's own HTML on the page."""
+    return "".join(block.value for block in app.html)
+
+
 def place(block, kind, path=()):
     """Where the first block of this kind stands on the page: its position in each block around it."""
     for position, child in sorted(getattr(block, "children", {}).items()):
@@ -84,20 +89,20 @@ def test_landing_page_offers_the_sample_until_a_file_is_chosen(app):
 
 
 def test_landing_page_lists_every_check_with_the_samples_results(app, record):
-    page = "".join(block.value for block in app.html)
     findings = run_checks(record)
-    assert f"{len(ISSUE_NAMES)} checks on every record" in page
-    assert all(escape(name) in page for name in ISSUE_NAMES.values())
+    assert f"{len(ISSUE_NAMES)} checks on every record" in page(app)
+    assert all(escape(name) in page(app) for name in ISSUE_NAMES.values())
     for check, rows in findings.groupby("check"):
-        assert f"<span>{escape(ISSUE_NAMES[check])}</span><span class='marks'>" in page
-        assert f"{len(rows)} {rows['severity'].iloc[0]} in the sample" in page
+        assert f"<span>{escape(ISSUE_NAMES[check])}</span><span class='marks'>" in page(app)
+        assert f"{len(rows)} {rows['severity'].iloc[0]} in the sample" in page(app)
 
 
 def test_sample_record_opens_and_the_landing_page_comes_back(app):
     app.button(key="try_sample").click().run()
     assert not app.exception, app.exception
     assert app.query_params["view"] == "sample"  # the review has an address of its own
-    assert any("Needs review" in e.value for e in app.error)  # the verdict banner, on the same page
+    assert "Needs review" in page(app)
+    assert [tab.label for tab in app.tabs] == ["Findings", "Questions", "Growth", "Process", "Full report"]
     app.button(key="check_another").click().run()
     assert not app.exception, app.exception
     assert on_landing_page(app) and "view" not in app.query_params
@@ -106,11 +111,12 @@ def test_sample_record_opens_and_the_landing_page_comes_back(app):
 def test_uploads_are_forgotten_when_the_visitor_goes_back(app):
     upload(app, ("record.pdf", SAMPLE.read_bytes()))
     assert app.query_params["view"] == "upload"
-    assert app.session_state["submitted"] and app.session_state["records"]
+    kept = ("submitted", "records", "analyses", "reports")
+    assert all(app.session_state[name] for name in kept)
     del app.query_params["view"]  # the browser's Back button
     app.run()
     assert on_landing_page(app)
-    assert not app.session_state["submitted"] and not app.session_state["records"] and not app.session_state["analyses"]
+    assert not any(app.session_state[name] for name in kept)
 
 
 def test_a_refreshed_review_says_why_it_is_gone():
@@ -127,6 +133,38 @@ def test_settings_survive_a_visit_to_the_landing_page(app, record):
     app.button(key="check_another").click().run()
     app.button(key="try_sample").click().run()
     assert app.number_input(key="set_od_warning_level").value == 0.98
+    app.button(key="reset_settings").click().run()
+    assert app.number_input(key="set_od_warning_level").value == 0.9
+
+
+def test_a_new_limit_changes_the_findings_at_once(app, record):
+    open_sample(app, record)
+    assert app.pills(key="severities").options == ["Critical 4", "Major 10", "Minor 12"]
+    app.number_input(key="set_od_warning_level").set_value(0.98).run()
+    assert app.pills(key="severities").options == ["Critical 4", "Major 9", "Minor 12"]
+
+
+def test_only_the_latest_review_and_report_are_kept(app, record):
+    # each report is about 300 KB, so trying every look and limit must not pile them up in the server's memory
+    open_sample(app, record)
+    app.selectbox(key="theme").set_value("lab").run()
+    app.number_input(key="set_od_warning_level").set_value(0.98).run()
+    assert len(app.session_state["analyses"]) == len(app.session_state["reports"]) == 1
+    _, report = app.session_state["reports"]["sample"]
+    assert "Lab / clinical theme" in report
+
+
+def test_filters_choose_what_is_listed(app, record):
+    open_sample(app, record)
+    findings = run_checks(record)
+    listed = lambda: page(app).count("<li><span class='who'>")
+    assert listed() == findings["severity"].isin(["critical", "major"]).sum()  # what to correct first
+    app.pills(key="severities").set_value(["minor"]).run()
+    assert listed() == (findings["severity"] == "minor").sum()
+    app.pills(key="group_by").set_value("Page").run()
+    assert "<h2>Page 1</h2>" in page(app)
+    app.pills(key="severities").set_value([]).run()
+    assert "No findings of the kinds chosen above." in page(app)
 
 
 def test_reviewing_the_sample_does_not_change_it(record):
@@ -152,16 +190,31 @@ def test_a_filter_click_moves_nothing(app):
 def test_record_with_nothing_to_flag_passes(app, record, monkeypatch):
     monkeypatch.setattr(sys.modules["fermentiq.checks"], "ALL_CHECKS", [])
     open_sample(app, record)
-    assert any("Pass" in box.value for box in app.success)
+    assert "Pass</h2>" in page(app) and f"all {len(ISSUE_NAMES)} checks passed" in page(app)
+
+
+@pytest.mark.parametrize("table, columns, note", [
+    ("process", ["ph_meter"], "No sample has a reading from both the probe and the bench meter."),
+    ("process", ["ph_meter", "ph_probe"], "No sample has a reading from both the probe and the bench meter."),
+    ("pellets", ["tube_g", "tube_pellet_g", "pellet_g"], "No pellet weight can be worked out from this record.")])
+def test_a_record_without_these_readings_still_opens(app, record, table, columns, note):
+    bare = deepcopy(record)
+    getattr(bare, table)[columns] = float("nan")
+    open_sample(app, bare)
+    assert note in page(app)
+    report = re.sub(r"base64,[^']*", "", app.session_state["reports"]["sample"][1])
+    assert "nan" not in re.findall(r"\w+", page(app) + report)
 
 
 def test_files_with_the_same_name_can_both_be_opened(app):
     upload(app, ("record.pdf", SAMPLE.read_bytes()), ("record.pdf", other_pdf()))
-    menu = app.sidebar.selectbox[0]
+    menu = app.selectbox(key="which_record")
     assert menu.options == ["record.pdf", "record.pdf (2)"]
-    assert any("Needs review" in box.value for box in app.error)
-    menu.set_value("record.pdf (2)").run()
-    assert "This doesn't look like a BioFlo 120 batch record: no process, pellet, OD600 table found." in plain(app.error[0].value)
+    assert "Needs review" in page(app)
+    menu.select("record.pdf (2)").run()
+    assert "This file couldn't be checked" in page(app) and "record.pdf (2)" in page(app)
+    assert plain(app.error[0].value) == ("This doesn't look like a BioFlo 120 batch record: no process, pellet, "
+                                         "OD600 table found.")
 
 
 def test_unexpected_errors_are_never_quoted(app, record, monkeypatch):
@@ -169,8 +222,8 @@ def test_unexpected_errors_are_never_quoted(app, record, monkeypatch):
         raise ValueError("could not convert 'text from the record' to float")
     monkeypatch.setattr(sys.modules["fermentiq.webapp"], "run_checks", broken)
     open_sample(app, record)
-    assert "The file couldn't be read." in plain(app.error[0].value)
-    assert not any("text from the record" in plain(text) for text in shown(app))
+    assert plain(app.error[0].value).startswith("The file couldn't be read.")
+    assert not any("text from the record" in plain(text) for text in [*shown(app), page(app)])
 
 
 def test_web_addresses_in_a_record_never_become_links(app, record):
@@ -180,14 +233,14 @@ def test_web_addresses_in_a_record_never_become_links(app, record):
     for column in ("operator", "verifier", "raw"):
         hostile.signatures[column] = ADDRESSES
     open_sample(app, hostile)
-    assert sum("evil.example" in plain(text) for text in shown(app)) > 5  # the text is there, as plain text
+    assert page(app).count("evil.example") > 5  # the text is there, as plain text
     assert not links(app)
 
 
 def test_a_web_address_in_a_file_name_never_becomes_a_link(app):
     name = "see http://evil.example me@evil.example.pdf"
     upload(app, (name, other_pdf()))
-    assert name in plain(app.error[0].value).replace("\u2060", "")
+    assert name in page(app)
     assert not links(app)
 
 
@@ -202,6 +255,7 @@ def plain(text):
 
 
 def links(app):
-    """Texts the browser would turn into links, apart from FermentIQ's own two."""
-    texts = [plain(text).replace(GITHUB_URL, "").replace(LINKEDIN_URL, "") for text in shown(app)]
-    return [text for text in texts if BECOMES_A_LINK.search(text)]
+    """Links on the page, apart from FermentIQ's own two. Markdown also makes them out of plain addresses."""
+    addresses = re.findall(r"href=['\"]?([^'\" >]+)", page(app))
+    return ([address for address in addresses if address not in (GITHUB_URL, LINKEDIN_URL)]
+            + [text for text in shown(app) if BECOMES_A_LINK.search(plain(text))])

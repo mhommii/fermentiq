@@ -3,16 +3,18 @@
 import io
 import re
 import zipfile
+from html.parser import HTMLParser
 from pathlib import Path
 
 import pytest
 
+from fermentiq import live_charts, webview
 from fermentiq.checks import run_checks
 from fermentiq.exports import build_chart_zip, build_excel, build_pdf
-from fermentiq.html_report import build_html_report
+from fermentiq.html_report import build_html_report, run_title
 from fermentiq.kinetics import analyze
 from fermentiq.parse_record import parse_record
-from fermentiq.report import md_escape, md_list, questions_for_review, run_id
+from fermentiq.report import md_escape, run_id
 from fermentiq.settings import AnalysisSettings
 
 SAMPLE = Path(__file__).resolve().parents[1] / "samples" / "sample_batch_record.pdf"
@@ -68,12 +70,45 @@ def test_web_and_mail_addresses_never_become_links():
     assert shown.replace("\u2060", "") == f"(see {ADDRESSES})"  # it still reads the same
 
 
-def test_review_questions_are_escaped_for_the_app(hostile):
+class Page(HTMLParser):
+    """Every tag and attribute a browser would find, and the text a reader would see."""
+    def __init__(self, html):
+        super().__init__()
+        self.tags, self.attributes, self.text = set(), set(), ""
+        self.feed(html)
+
+    def handle_starttag(self, tag, attrs):
+        self.tags.add(tag)
+        self.attributes |= {name for name, _ in attrs}
+
+    def handle_data(self, data):
+        self.text += data
+
+
+def test_page_pieces_show_record_text_as_text(hostile):
     record, findings, kin = hostile
-    findings = findings.copy()
-    findings.loc[findings["check"] == "time_cross_page", "recorded"] = MARKDOWN
-    shown = md_list(questions_for_review(findings, kin["table"]), numbered=True)
-    assert "](" not in shown and shown.startswith("1. ")
+    attack = f"'\"><img src=x onerror=alert(1)><a href='javascript:x'>{SCRIPT}"
+    findings = findings.astype({"sample": str, "page": str})
+    findings[["recorded", "expected", "message", "sample", "page"]] = attack
+    pieces = {
+        "title": webview.report_title([attack] * 4, attack, 9, 362),
+        "real title": webview.report_title(run_title(record, kin), SCRIPT, 9, 362),
+        "problem": webview.problem_title(attack),
+        "questions": webview.questions(findings, kin["table"]),
+        **{group: webview.findings_list(findings, group) for group in ("Severity", "Page", "Sample")},
+    }
+    for name, html in pieces.items():
+        page = Page(html)
+        assert SCRIPT in page.text, name  # the text is still shown, just harmless
+        assert page.tags <= {"div", "section", "article", "header", "h1", "h2", "h3", "p", "ul", "ol", "li", "span",
+                             "b", "i"}, name
+        assert page.attributes <= {"class"}, name
+
+
+def test_on_screen_charts_hold_no_text_from_the_record(hostile):
+    for name in ("growth", "ln_od", "ph", "pellet"):
+        chart = getattr(live_charts, name)(hostile[2]).to_json()
+        assert "script" not in chart and "HYPERLINK" not in chart
 
 
 @pytest.mark.parametrize("group", ["../../etc", "..\\..\\x", ".hidden", "/abs/path", "", "a" * 500])

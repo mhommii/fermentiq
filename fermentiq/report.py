@@ -2,6 +2,7 @@
 
 import re
 from datetime import datetime
+from math import isnan
 
 # Every ASCII punctuation mark can be backslash-escaped in Markdown; escaping all of them also stops
 # Streamlit's own syntax (:red[...], :material/...:, $math$) and links or remote images ![](url).
@@ -16,26 +17,9 @@ def md_escape(text):
     return _MD_SPECIAL.sub(r"\\\1", text)
 
 
-def sample_sort_key(sample):
-    """Sort key for grouping findings by sample: '3' or '3, 4' -> 3; run-wide findings ('all', '-') go last."""
-    head = str(sample).split(",")[0].strip()
-    return int(head) if head.isdigit() else 10_000
-
-
-def sort_by_sample(findings, label):
-    """Findings in sample order (run-wide last), each sample's findings together, most severe first.
-
-    The full label is the second key so "3" and "3, 4" (same first sample) never interleave.
-    """
-    return (findings.assign(_order=findings["sample"].map(sample_sort_key), _label=findings["sample"].map(label))
-            .sort_values(["_order", "_label", "severity"], kind="stable").drop(columns=["_order", "_label"]))
-
-
-def md_list(markdown_lines, numbered=False):
-    """Rebuild a '- item' or '1. item' list from report.py with every item escaped (same split as the HTML)."""
-    items = [line.lstrip("-0123456789. ").strip() for line in markdown_lines.splitlines()]
-    items = [md_escape(item) for item in items if item]
-    return "\n".join(f"{i}. {item}" if numbered else f"- {item}" for i, item in enumerate(items, start=1))
+def number(value, digits):
+    """A reading for a table, or a dash when the record has none."""
+    return "–" if isnan(value) else f"{value:.{digits}f}".replace("-", "−")
 
 
 SEVERITIES = ["critical", "major", "minor"]
@@ -95,11 +79,16 @@ def interpretation(findings, kin):
     slowed = rates[(rates["t_start_h"] >= mu["t_end_h"] - 1e-9) & (rates["phase"] != "exponential")]
     if len(slowed):
         s = slowed.iloc[0]
-        bullets.append(
-            f"Growth first slowed between samples {s['from_sample']} and {s['to_sample']} "
-            f"(≈ {s['t_start_h']:.1f}–{s['t_end_h']:.1f} h), when the probe pH was {s['ph_probe_end']:.2f}. "
-            f"pH went from {df['ph_probe'].iloc[0]:.1f} to {df['ph_probe'].iloc[-1]:.1f} by the end of the run. "
-            "If pH wasn't controlled, acidification may have limited growth. A pH-controlled run would test this.")
+        start, then, end = df["ph_probe"].iloc[0], s["ph_probe_end"], df["ph_probe"].iloc[-1]
+        bullet = (f"Growth first slowed between samples {s['from_sample']} and {s['to_sample']} "
+                  f"(≈ {s['t_start_h']:.1f}–{s['t_end_h']:.1f} h)")
+        if isnan(start + then + end):  # a pH reading is missing from the record
+            bullets.append(f"{bullet}.")
+        else:
+            bullets.append(
+                f"{bullet}, when the probe pH was {then:.2f}. pH went from {start:.1f} to {end:.1f} by the end of "
+                "the run. If pH wasn't controlled, acidification may have limited growth. A pH-controlled run "
+                "would test this.")
     if "od_near_saturation" in checks:
         bullets.append("Samples flagged \"possibly underestimated\" were read near the spectrophotometer's limit "
                        "without dilution. Growth rates for intervals touching them are unreliable, so they were "
