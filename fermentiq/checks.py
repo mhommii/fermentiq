@@ -340,6 +340,15 @@ CHECK_TABLES = {
 }
 
 
+# Checks whose "expected" text can be the right number, worked out here, rather than a rule to follow.
+CORRECTED = {"pellet_calc", "od_corrected_calc", "time_vs_clock"}
+
+
+def is_correction(finding):
+    """True when the finding gives the number that should replace the recorded one."""
+    return finding["check"] in CORRECTED and str(finding["expected"])[:1].isdigit()
+
+
 def page_span(pages):
     """[4, 5, 6, 9] -> '4–6, 9' (an en dash for runs of pages)."""
     pages = sorted({int(p) for p in pages if pd.notna(p)})

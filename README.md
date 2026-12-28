@@ -4,7 +4,12 @@
 
 **Automated batch record review and growth analysis for bioreactor runs.**
 
-**Live app: [fermentiq-batch-review.streamlit.app](https://fermentiq-batch-review.streamlit.app)**. Upload a batch record, or click *Try the sample record*.
+**Live app: [fermentiq-batch-review.streamlit.app](https://fermentiq-batch-review.streamlit.app)**. Upload a batch
+record, or [open the review of the sample record](https://fermentiq-batch-review.streamlit.app/?view=sample).
+If nobody has used the app for a while, its free host puts it to sleep: click the button to wake it, which takes
+about half a minute.
+
+[![The front page: a batch record with a wrong pellet weight struck through and the right one written beside it](docs/front-page.png)](https://fermentiq-batch-review.streamlit.app)
 
 Upload a BioFlo 120 batch record (PDF) and FermentIQ re-checks every calculation and entry the way a QA
 reviewer would, flags documentation gaps, works out the growth kinetics, and gives you a report in the theme
@@ -70,7 +75,8 @@ python -m fermentiq "record.pdf" --theme lab
 ```
 app.py                         starts the web app and loads the current code
 fermentiq/webapp.py            the app's pages (landing page with upload box, tabs, themes, downloads)
-fermentiq/hero.py              the landing page's 3D picture (self-contained HTML, no outside files)
+fermentiq/webview.py           the app's own HTML pieces and their styles
+fermentiq/hero.py              the landing page's 3D picture, drawn from the sample's real results
 fermentiq/parse_record.py      PDF -> structured tables (keeps raw text for GDP checks)
 fermentiq/checks.py            data-integrity and GDP checks -> findings
 fermentiq/kinetics.py          μmax, doubling time, logistic fit, phases
@@ -79,6 +85,7 @@ fermentiq/style.py             report themes
 fermentiq/charts.py            the four charts, drawn in any theme
 fermentiq/html_report.py       themed HTML report
 fermentiq/exports.py           PDF, Excel and chart-image downloads
+static/                        the only public folder: the font files and the FermentIQ name
 scripts/make_public_sample.py  anonymized sample from a private record (dev only)
 tests/                         public tests on the anonymized sample
 ```

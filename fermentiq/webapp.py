@@ -3,6 +3,9 @@
 Privacy: uploads are analyzed in memory for this browser session only. Nothing from the
 file is saved to disk, logged, or shared between visitors. Every upload goes through
 fermentiq/safe_parse.py (real-PDF check, page limit, time limit).
+
+Which page is open is part of the web address (?view=sample, ?view=upload), so the browser's Back button returns
+to the landing page and the sample review has a link of its own.
 """
 
 import os
@@ -11,80 +14,111 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
-from . import about
+from . import about, webview
 from .charts import ALL_CHARTS, render_png
 from .checks import run_checks
 from .exports import build_chart_zip, build_excel, build_pdf
-from .guidance import HOW_TO_FIX, how_to_fix
-from .hero import HERO_HEIGHT, hero_html
+from .guidance import how_to_fix
+from .hero import hero_html, picture_facts
 from .html_report import ISSUE_NAMES, SEVERITY_LABELS, build_html_report, run_title, sample_label
 from .kinetics import analyze
 from .parse_record import RecordError
 from .report import interpretation, md_escape, md_list, questions_for_review, run_id, sort_by_sample, verdict
-from .safe_parse import UNREADABLE, UploadRejected, parse_upload
+from .safe_parse import MAX_PAGES, UNREADABLE, UploadRejected, parse_upload
 from .settings import GRAM_TYPES, AnalysisSettings
 from .style import DEFAULT_THEME, THEMES
 
 # anonymized public demo record (FERMENTIQ_SAMPLE_PDF lets tests point elsewhere)
 SAMPLE_PDF = Path(os.environ.get("FERMENTIQ_SAMPLE_PDF",
                                  Path(__file__).parents[1] / "samples" / "sample_batch_record.pdf"))
+SAMPLE_NAME = "Sample batch record (anonymized)"
+WORDMARK = Path(__file__).parents[1] / "static" / "wordmark.svg"
 REPORT_HEIGHT = 1600  # px; the embedded full report scrolls inside this frame
 DEFAULTS = AnalysisSettings()
+EDITABLE = ("organism", "gram_type", "pellet_volume_ml", "temp_setpoint_c", "temp_tolerance_c", "od_linear_limit",
+            "od_warning_level", "ph_offset_tolerance")  # the settings a visitor can change
+CHOICES = {"theme": DEFAULT_THEME, **{f"set_{name}": getattr(DEFAULTS, name) for name in EDITABLE}}
 SEVERITY_ICONS = {"critical": ":material/error:", "major": ":material/warning:", "minor": ":material/info:"}
 state = st.session_state  # Streamlit keeps a separate one for every visitor
 
 
-def main():
+def main(code_stamp):
     state.setdefault("analyses", {})  # (file key, settings) -> analysis, for this browser session only
     state.setdefault("records", {})  # file key -> parsed record, so changing a setting doesn't re-read the PDF
     state.setdefault("submitted", [])  # (file id, name, bytes) the visitor submitted; memory only, this session only
+    for name, start in CHOICES.items():  # set here, not by the menu, so they survive while the menu isn't on the page
+        state[name] = state.get(name, start)
+    st.html(webview.STYLE)
+    st.logo(str(WORDMARK), size="large")
 
-    sources = list(state.submitted)
-    if not sources and state.get("use_sample") and SAMPLE_PDF.exists():
-        sources = [("sample", "Sample batch record (anonymized)", SAMPLE_PDF.read_bytes())]
+    view = st.query_params.get("view")
+    if view != "upload":
+        state.submitted = []  # the visitor left their review: forget the files
+    sources = [("sample", SAMPLE_NAME, None)] if view == "sample" and SAMPLE_PDF.exists() else list(state.submitted)
+    live = {key for key, _, _ in sources}  # and what was read from them
+    for store in (state.records, state.analyses):
+        for key in [k for k in store if (k[0] if isinstance(k, tuple) else k) not in live]:
+            del store[key]
 
-    # forget analyses of files the visitor is no longer looking at
-    live = {key for key, _, _ in sources}
-    for cache_key in [k for k in state.analyses if k[0] not in live]:
-        del state.analyses[cache_key]
-    for file_key in [k for k in state.records if k not in live]:
-        del state.records[file_key]
-
-    current, theme_key, settings, downloads = side_menu(sources)
-    if current:
+    if sources:
         st.empty()  # takes the landing page's place, so it is gone at once instead of when the review is ready
-        review_page(current, theme_key, settings, downloads)
+        current, settings, downloads = side_menu(sources)
+        review_page(current, settings, downloads, code_stamp)
     else:
-        with st.container():
-            landing_page()
+        with st.container(key="landing"):
+            landing_page(code_stamp)
 
 
-def finding_card(row, show_severity):
-    """One finding as a small card: what, where, recorded vs expected, why it matters, how to fix.
+# ---------- what the buttons do ----------
 
-    Text from the PDF (recorded and expected values, messages that quote them) goes through md_escape.
-    """
-    with st.container(border=True):
-        parts = [ISSUE_NAMES.get(row["check"], row["check"]), sample_label(row["sample"]), f"page {row['page']}"]
-        if show_severity:
-            parts.insert(0, SEVERITY_LABELS[row["severity"]])
-        st.markdown(f"{SEVERITY_ICONS[row['severity']]} **{md_escape(' · '.join(parts))}**")
-        st.markdown(f"Recorded **{md_escape(row['recorded'])}** → expected **{md_escape(row['expected'])}**  \n"
-                    f"{md_escape(row['message'])}")
-        st.markdown(f":material/build: **How to fix:** {md_escape(how_to_fix(row['check']))}")
+def numbered(names):
+    """Files with the same name get a number, so each can be picked in the menu: a.pdf, a.pdf (2)."""
+    return [name if names[:i].count(name) == 0 else f"{name} ({names[:i].count(name) + 1})"
+            for i, name in enumerate(names)]
 
 
-# ---------- analysis (in memory) ----------
+def check_uploads():
+    """Keep the chosen files in memory for this session and open their review."""
+    files = state.get("landing_uploads") or []
+    state.submitted = [(f.file_id, name, f.getvalue()) for f, name in zip(files, numbered([f.name for f in files]))]
+    st.query_params["view"] = "upload"
 
-def analyse(key, name, data, settings, step=lambda text: None):
+
+def open_sample():
+    st.query_params["view"] = "sample"
+
+
+def check_another():
+    """Back to the landing page, where the files are dropped from memory."""
+    st.query_params.clear()
+
+
+# ---------- reading and checking (in memory) ----------
+
+@st.cache_resource(show_spinner=False, max_entries=1)
+def sample_record(code_stamp):
+    """The public sample record, read once for every visitor. Uploads are never cached this way."""
+    return parse_upload(SAMPLE_PDF.read_bytes(), SAMPLE_NAME)
+
+
+@st.cache_data(show_spinner=False, max_entries=1)
+def sample_results(code_stamp):
+    """For the landing page: the picture, and what each check found in the sample (check -> severity, count)."""
+    record = sample_record(code_stamp)
+    findings, kin = run_checks(record), analyze(record)
+    found = {check: (str(rows["severity"].iloc[0]), len(rows)) for check, rows in findings.groupby("check")}
+    return hero_html(picture_facts(record, findings, kin)), found
+
+
+def analyse(key, name, data, settings, code_stamp, step=lambda text: None):
     """Check one record: {"record", "findings", "kin"} or {"error"}. Kept for this session only."""
     if (key, settings) not in state.analyses:
         try:
             if key not in state.records:  # checked and parsed in a separate, time-limited process
                 step("Checking it's a real, typed PDF and reading its pages")
-                state.records[key] = parse_upload(data, name)
+                state.records[key] = sample_record(code_stamp) if key == "sample" else parse_upload(data, name)
             record = state.records[key]
-            step(f"Running the {len(HOW_TO_FIX)} checks")
+            step(f"Running the {len(ISSUE_NAMES)} checks")
             findings = run_checks(record, settings)
             step("Working out the growth kinetics")
             result = {"record": record, "findings": findings, "kin": analyze(record, settings)}
@@ -96,134 +130,97 @@ def analyse(key, name, data, settings, step=lambda text: None):
     return state.analyses[(key, settings)]
 
 
-# ---------- which record is shown ----------
+# ---------- landing page ----------
 
-def numbered(names):
-    """Files with the same name get a number, so each can be picked in the menu: a.pdf, a.pdf (2)."""
-    return [name if names[:i].count(name) == 0 else f"{name} ({names[:i].count(name) + 1})" for i, name in enumerate(names)]
+def landing_page(code_stamp):
+    text, picture = st.columns([1, 1.15], gap="large")
+    with text.container(key="pitch"):
+        st.title("Find the errors in a batch record before your reviewer does.", anchor=False)
+        st.html("<p class='fq-lede'>FermentIQ re-checks every calculation in a BioFlo 120 batch record, flags the "
+                "documentation gaps, and works out the growth kinetics. Each finding gives the page and the fix.</p>")
+        if st.query_params.get("view") == "upload":  # a review that was refreshed: say why it is gone
+            st.info("That review is no longer open, because FermentIQ doesn't keep files. "
+                    "Please add your record again.", icon=":material/info:")
+        uploads = st.file_uploader("Your batch record PDF", type="pdf", accept_multiple_files=True,
+                                   key="landing_uploads")
+        if uploads:
+            label = "Check this record" if len(uploads) == 1 else f"Check these {len(uploads)} records"
+            st.button(label, type="primary", key="submit", on_click=check_uploads, width="stretch")
+        if SAMPLE_PDF.exists():
+            st.button("Try the sample record", type="secondary" if uploads else "primary", key="try_sample",
+                      on_click=open_sample, width="stretch")
+        st.caption(":material/lock: Your file is read in memory for this visit only. It is never saved or logged.")
+    with picture.container(key="picture"):
+        slot = st.empty()
+    found = {}
+    if SAMPLE_PDF.exists():
+        try:
+            frame, found = sample_results(code_stamp)
+            slot.iframe(frame, height="content")
+        except Exception:  # the picture is decoration: the page works without it
+            pass
+    st.html(webview.checks_index(found))
+    st.space("small")
+    st.html("<section class='fq fq-two'><div><h2>Files it can read</h2>"
+            "<p>The typed BioFlo 120 <i>E. coli</i> batch record, saved as a PDF of up to "
+            f"{MAX_PAGES} pages and {st.get_option('server.maxUploadSize')} MB. Scans, photos and other forms are "
+            "turned away with the reason. You can add several records at once; each gets its own review.</p></div>"
+            "<div><h2>What happens to your file</h2>"
+            "<p>It is read in the server's memory while this page is open, then forgotten. It is never saved, logged "
+            "or shown to anyone else.</p></div></section>")
+    footer()
 
 
-def submit_uploads():
-    """'Submit your report': keep the chosen files in memory for this session and open their review."""
-    files = state.get("landing_uploads") or []
-    state.submitted = [(f.file_id, name, f.getvalue()) for f, name in zip(files, numbered([f.name for f in files]))]
-    state.use_sample = False
+def footer():
+    st.space("small")
+    st.html(f"<footer class='fq fq-foot'>FermentIQ is a biomanufacturing project by {about.AUTHOR}. "
+            f"<a href='{about.GITHUB_URL}' target='_blank' rel='noopener'>GitHub</a> and "
+            f"<a href='{about.LINKEDIN_URL}' target='_blank' rel='noopener'>LinkedIn</a></footer>")
 
 
-def use_sample():
-    state.submitted = []
-    state.use_sample = True
+# ---------- review page ----------
+
+def chosen_settings():
+    """The limits from the Settings menu. Read before the menu is drawn, so the page can be built top to bottom."""
+    values = {name: state[f"set_{name}"] for name in EDITABLE}
+    if values["od_warning_level"] >= values["od_linear_limit"]:  # the menu explains this
+        values.update(od_warning_level=DEFAULTS.od_warning_level, od_linear_limit=DEFAULTS.od_linear_limit)
+    return AnalysisSettings(**values)
 
 
-def check_another():
-    """Back to the landing page. The submitted files are dropped from memory."""
-    state.submitted = []
-    state.use_sample = False
+def settings_menu():
+    """Limits a reviewer may need to change. The defaults (see main) match the BioFlo 120 E. coli batch record."""
+    st.caption("These match the BioFlo 120 E. coli form. Change them only if your experiment differs.")
+    st.text_input("Organism", placeholder="As written on the record", key="set_organism")
+    st.selectbox("Gram type", GRAM_TYPES, format_func=str.capitalize, key="set_gram_type")
+    st.number_input("Culture spun down per pellet (mL)", 0.1, 50.0, step=0.1, key="set_pellet_volume_ml")
+    a, b = st.columns(2)
+    a.number_input("Temperature (°C)", 0.0, 100.0, step=0.5, key="set_temp_setpoint_c")
+    b.number_input("Allowed ± (°C)", 0.1, 10.0, step=0.1, key="set_temp_tolerance_c")
+    a, b = st.columns(2)
+    a.number_input("Dilute OD from", 0.2, 3.0, step=0.05, key="set_od_linear_limit")
+    b.number_input("Flag OD from", 0.1, 3.0, step=0.05, key="set_od_warning_level")
+    if state.set_od_warning_level >= state.set_od_linear_limit:
+        st.warning("“Flag OD from” must be below “Dilute OD from”. Until it is, the usual limits are used for both.")
+    st.number_input("Allowed pH difference, probe and meter", 0.01, 1.0, step=0.01, key="set_ph_offset_tolerance")
 
-
-# ---------- side menu ----------
 
 def side_menu(sources):
-    """Theme, settings and downloads. Returns the chosen record, the theme, the settings and the place for the downloads."""
+    """Theme, settings and downloads. Returns the chosen record, the settings and the place for the downloads."""
     with st.sidebar:
-        st.title("FermentIQ")
-        st.caption(about.TAGLINE)
-
-        current = sources[0] if sources else None
+        current = sources[0]
         if len(sources) > 1:
             names = [name for _, name, _ in sources]
             current = sources[names.index(st.selectbox("Report for", names))]
-
-        st.divider()
-        theme_key = st.radio("Report theme", list(THEMES), index=list(THEMES).index(DEFAULT_THEME),
-                             format_func=lambda k: THEMES[k].label, captions=[t.description for t in THEMES.values()])
-
+        st.radio("Report theme", list(THEMES), key="theme", format_func=lambda k: THEMES[k].label,
+                 captions=[t.description for t in THEMES.values()])
         with st.expander("Advanced settings"):
-            st.caption("Defaults match the BioFlo 120 E. coli batch record. Change them only if your experiment differs.")
-            organism = st.text_input("Organism", placeholder="As written on the batch record")
-            gram_type = st.selectbox("Gram type", GRAM_TYPES, format_func=str.capitalize,
-                                     help="Used to check the Gram stain observations.")
-            pellet_volume = st.number_input("Pellet culture volume (mL)", 0.1, 50.0, DEFAULTS.pellet_volume_ml, 0.1)
-            col1, col2 = st.columns(2)
-            temp_setpoint = col1.number_input("Temp. setpoint (°C)", 0.0, 100.0, DEFAULTS.temp_setpoint_c, 0.5)
-            temp_tolerance = col2.number_input("± tolerance (°C)", 0.1, 10.0, DEFAULTS.temp_tolerance_c, 0.1)
-            col1, col2 = st.columns(2)
-            od_limit = col1.number_input("OD dilution limit", 0.2, 3.0, DEFAULTS.od_linear_limit, 0.05,
-                                         help="Readings at or above this must be diluted.")
-            od_warning = col2.number_input("OD warning level", 0.1, 3.0, DEFAULTS.od_warning_level, 0.05,
-                                           help="Undiluted readings between this and the limit are flagged.")
-            ph_tolerance = st.number_input("pH probe vs meter tolerance", 0.01, 1.0, DEFAULTS.ph_offset_tolerance, 0.01)
-            if od_warning >= od_limit:
-                st.warning("The OD warning level must be below the dilution limit; using the defaults.")
-                od_limit, od_warning = DEFAULTS.od_linear_limit, DEFAULTS.od_warning_level
-        settings = AnalysisSettings(organism=organism, gram_type=gram_type, pellet_volume_ml=pellet_volume,
-                                    temp_setpoint_c=temp_setpoint, temp_tolerance_c=temp_tolerance,
-                                    od_linear_limit=od_limit, od_warning_level=od_warning,
-                                    ph_offset_tolerance=ph_tolerance)
-
+            settings_menu()
         downloads = st.container()  # filled in once the record has been checked
-
         st.divider()
         st.caption(":material/lock: Files are analyzed in memory and never stored.")
         st.markdown(f"Built by **{about.AUTHOR}**  \n[GitHub]({about.GITHUB_URL}) · [LinkedIn]({about.LINKEDIN_URL})")
-    return current, theme_key, settings, downloads
-
-
-# ---------- main area ----------
-
-def landing_page():
-    text, picture = st.columns([1.05, 1], gap="large", vertical_alignment="center")
-    with text:
-        st.markdown(":blue[**Review by exception for BioFlo 120 batch records**]")
-        st.title("Find the errors in a batch record before your reviewer does.")
-        st.markdown("Upload a BioFlo 120 batch record and get an automated QA-style review in seconds: every "
-                    "calculation re-checked, documentation gaps flagged, and the growth kinetics worked out.")
-        with st.container(border=True):
-            uploads = st.file_uploader("Your batch record PDF", type="pdf", accept_multiple_files=True,
-                                       key="landing_uploads",
-                                       help="Typed BioFlo 120 batch record, up to 20 MB, no scans. You can add "
-                                            "several; each gets its own report.")
-            submit, sample = st.columns(2)
-            submit.button("Submit your report", type="primary", icon=":material/send:", key="submit",
-                          disabled=not uploads, on_click=submit_uploads, width="stretch")
-            if SAMPLE_PDF.exists():
-                sample.button("Try the sample record", icon=":material/play_arrow:", key="try_sample",
-                              on_click=use_sample, width="stretch",
-                              help="A real bioreactor run with every identity removed. No upload needed.")
-        st.caption(f"{len(HOW_TO_FIX)} checks · Page number on every finding · "
-                   ":material/lock: Files are analyzed in memory and never stored")
-    with picture:
-        st.iframe(hero_html(), height=HERO_HEIGHT)
-        st.caption("A sample report, taken apart. Move your pointer over it or use its buttons.")
-
-    st.subheader("How it works")
-    c1, c2, c3 = st.columns(3)
-    c1.markdown("**1. Submit**  \nAdd one or more typed batch-record PDFs above and press **Submit your report**.")
-    c2.markdown("**2. Review**  \nThe checks run, then the summary, findings and growth charts open on this page.")
-    c3.markdown("**3. Download**  \nPick a theme in the side menu and download the report as PDF or HTML, the "
-                "data as Excel, or the charts as images.")
-
-    st.subheader("What it checks")
-    c1, c2 = st.columns(2)
-    c1.markdown("**Data integrity**\n- Pellet weights and dilution-corrected absorbance recalculated\n"
-                "- Time points vs clock times, and across pages\n- OD readings near the instrument limit\n"
-                "- pH probe vs bench meter agreement, temperature and setpoint changes\n"
-                "- Gram stain results vs the organism")
-    c2.markdown("**Good Documentation Practice**\n- Missing or unknown initials, self-verification\n"
-                "- Blank required fields, unused rows not struck through\n"
-                "- Inconsistent dates, units and terminology\n\n**Growth kinetics**\n"
-                "- μmax, doubling time, logistic fit, growth phases")
-
-    st.subheader("Supported form and privacy")
-    st.markdown("FermentIQ reads the typed **BioFlo 120 E. coli batch record** form (process table, pellet and "
-                "Gram stain table, OD600 table). Scans, photos and other forms are rejected with a clear message.\n\n"
-                "Your file is analyzed in memory on the app's server for your session only. It is never saved, "
-                "logged or shown to anyone else.")
-
-    st.subheader("About")
-    st.markdown(f"FermentIQ is a biomanufacturing portfolio project by **{about.AUTHOR}**, built to turn paper-style "
-                f"batch records into reviewed, analyzable data. [GitHub]({about.GITHUB_URL}) · "
-                f"[LinkedIn]({about.LINKEDIN_URL})")
+    return current, chosen_settings(), downloads
 
 
 def report_header():
@@ -233,24 +230,24 @@ def report_header():
                   on_click=check_another, width="stretch")
 
 
-def review_page(current, theme_key, settings, downloads):
+def review_page(current, settings, downloads, code_stamp):
     report_header()
     key, name, data = current
     if key in state.records or (key, settings) in state.analyses:
         page = st.container()  # already read: update in place, so the open tab stays open
-        result = analyse(key, name, data, settings)
+        result = analyse(key, name, data, settings, code_stamp)
     else:
         slot = st.empty()  # a new file: its progress takes the place of whatever was on the page
         with slot.status("Checking the record", expanded=True):
-            result = analyse(key, name, data, settings, step=st.write)
+            result = analyse(key, name, data, settings, code_stamp, step=st.write)
         page = slot.container()
     if "error" in result:
         page.error(f"**{md_escape(name)}** couldn't be checked. {md_escape(result['error'])}")
         return
     with downloads:
-        download_buttons(result, theme_key)
+        download_buttons(result, state.theme)
     with page:
-        show_report(name, result, theme_key)
+        show_report(name, result, state.theme)
 
 
 def download_buttons(result, theme_key):
@@ -270,6 +267,21 @@ def download_buttons(result, theme_key):
     st.download_button("Charts (PNG, zip)", lambda: build_chart_zip(kin, theme_key),
                        file_name=f"{name}_charts.zip", mime="application/zip", icon=":material/image:",
                        width="stretch")
+
+
+def finding_card(row, show_severity):
+    """One finding as a small card: what, where, recorded vs expected, why it matters, how to fix.
+
+    Text from the PDF (recorded and expected values, messages that quote them) goes through md_escape.
+    """
+    with st.container(border=True):
+        parts = [ISSUE_NAMES.get(row["check"], row["check"]), sample_label(row["sample"]), f"page {row['page']}"]
+        if show_severity:
+            parts.insert(0, SEVERITY_LABELS[row["severity"]])
+        st.markdown(f"{SEVERITY_ICONS[row['severity']]} **{md_escape(' · '.join(parts))}**")
+        st.markdown(f"Recorded **{md_escape(row['recorded'])}** → expected **{md_escape(row['expected'])}**  \n"
+                    f"{md_escape(row['message'])}")
+        st.markdown(f":material/build: **How to fix:** {md_escape(how_to_fix(row['check']))}")
 
 
 @st.fragment  # a filter click redraws only this list, not the charts and the full report

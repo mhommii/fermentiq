@@ -1,16 +1,67 @@
-# Same palette as the "Modern tech" report theme in fermentiq/style.py, so the app matches the dark
-# 3D picture on the landing page. primaryColor is a darker teal than the theme's accent so white button
-# text stays readable (about 5:1); linkColor is a lighter teal so links stand out on the dark page.
+# Dark page with a mint accent, the palette of the "Modern tech" report theme in fermentiq/style.py.
 [theme]
 base = "dark"
-primaryColor = "#0b7f62"
+primaryColor = "#3ee6b0"  # open tab, chosen filter, main button; fermentiq/webview.py gives the button dark text
 backgroundColor = "#0b1120"
 secondaryBackgroundColor = "#111827"
 textColor = "#e6edf5"
 linkColor = "#3ee6b0"
-font = "sans serif"
+borderColor = "#2a3a51"
+font = "FiraSans, sans-serif"
+headingFont = "FiraSans, sans-serif"
+headingFontSizes = ["2.75rem", "1.5rem", "1.125rem", "1rem", "1rem", "1rem"]
+headingFontWeights = [700, 500, 500, 500, 500, 500]
+baseRadius = "6px"
+buttonRadius = "6px"
+paddingTop = "1.5rem"
+
+# Fira Sans (open licence, static/fonts/OFL.txt) is served by the app itself, so no visitor's browser contacts a
+# font company. It has every symbol the app writes: μ, h⁻¹, R², ±, ≥, →.
+[[theme.fontFaces]]
+family = "FiraSans"
+url = "app/static/fonts/fira-sans-latin-400-normal.woff2"
+weight = "400"
+[[theme.fontFaces]]
+family = "FiraSans"
+url = "app/static/fonts/fira-sans-latin-500-normal.woff2"
+weight = "500"
+[[theme.fontFaces]]
+family = "FiraSans"
+url = "app/static/fonts/fira-sans-latin-700-normal.woff2"
+weight = "600 700"
+[[theme.fontFaces]]
+family = "FiraSans"
+url = "app/static/fonts/fira-sans-greek-400-normal.woff2"
+weight = "400"
+unicodeRange = "U+0370-03FF"
+[[theme.fontFaces]]
+family = "FiraSans"
+url = "app/static/fonts/fira-sans-greek-500-normal.woff2"
+weight = "500"
+unicodeRange = "U+0370-03FF"
+[[theme.fontFaces]]
+family = "FiraSans"
+url = "app/static/fonts/fira-sans-greek-700-normal.woff2"
+weight = "600 700"
+unicodeRange = "U+0370-03FF"
+[[theme.fontFaces]]
+family = "FiraSans"
+url = "app/static/fonts/fira-sans-extra-400-normal.woff2"
+weight = "400"
+unicodeRange = "U+2070-209F, U+2190-21FF, U+2200-22FF"
+[[theme.fontFaces]]
+family = "FiraSans"
+url = "app/static/fonts/fira-sans-extra-500-normal.woff2"
+weight = "500"
+unicodeRange = "U+2070-209F, U+2190-21FF, U+2200-22FF"
+[[theme.fontFaces]]
+family = "FiraSans"
+url = "app/static/fonts/fira-sans-extra-700-normal.woff2"
+weight = "600 700"
+unicodeRange = "U+2070-209F, U+2190-21FF, U+2200-22FF"
 
 [server]
+enableStaticServing = true  # makes the static/ folder public: fonts and the FermentIQ name, never uploads
 maxUploadSize = 20  # MB; batch records are well under this
 # Keep both on in production. The devcontainer turns them off on its command line for the Codespaces
 # preview only; command-line flags override this file, so they never reach Streamlit Cloud.

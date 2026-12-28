@@ -32,4 +32,4 @@ if __name__ == "__main__":  # the process that reads a PDF imports this file too
         import fermentiq
         from fermentiq import webapp
         fermentiq.code_stamp = stamp
-    webapp.main()
+    webapp.main(stamp)
