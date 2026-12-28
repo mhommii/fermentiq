@@ -3,6 +3,7 @@
 import re
 import sys
 from copy import deepcopy
+from html import escape
 from pathlib import Path
 
 import pytest
@@ -10,6 +11,10 @@ from fpdf import FPDF
 from streamlit.testing.v1 import AppTest
 
 from fermentiq.about import GITHUB_URL, LINKEDIN_URL
+from fermentiq.checks import run_checks
+from fermentiq.exports import build_excel, build_pdf
+from fermentiq.html_report import ISSUE_NAMES, build_html_report
+from fermentiq.kinetics import analyze
 from fermentiq.parse_record import parse_record
 
 from test_hostile_input import ADDRESSES, BECOMES_A_LINK
@@ -49,7 +54,7 @@ def upload(app, *files):
 def open_sample(app, record):
     """The sample review, with this record in place of the sample file."""
     app.session_state["records"] = {"sample": record}
-    app.session_state["use_sample"] = True
+    app.query_params["view"] = "sample"
     app.run()
     assert not app.exception, app.exception
 
@@ -63,21 +68,75 @@ def place(block, kind, path=()):
     return ()
 
 
-def test_landing_page_has_the_upload_box_in_the_main_area(app):
-    submit = app.button(key="submit")
-    assert submit.label == "Submit your report"
-    assert submit.disabled  # nothing to submit until a PDF is chosen
-    assert not app.sidebar.button  # nothing to upload or start from in the side menu any more
+def on_landing_page(app):
+    return [box.value for box in app.title] == ["Find the errors in a batch record before your reviewer does."]
+
+
+def test_landing_page_offers_the_sample_until_a_file_is_chosen(app):
+    assert on_landing_page(app)
+    assert not app.sidebar.children  # everything is on the page itself
+    assert [button.label for button in app.button] == ["Try the sample record"]
+    app.file_uploader(key="landing_uploads").upload("a.pdf", b"%PDF-", "application/pdf").run()
+    assert app.button(key="submit").label == "Check this record"
+    box = app.file_uploader(key="landing_uploads")
+    box.upload("a.pdf", b"%PDF-", "application/pdf").upload("b.pdf", b"%PDF-", "application/pdf").run()
+    assert app.button(key="submit").label == "Check these 2 records"
+
+
+def test_landing_page_lists_every_check_with_the_samples_results(app, record):
+    page = "".join(block.value for block in app.html)
+    findings = run_checks(record)
+    assert f"{len(ISSUE_NAMES)} checks on every record" in page
+    assert all(escape(name) in page for name in ISSUE_NAMES.values())
+    for check, rows in findings.groupby("check"):
+        assert f"<span>{escape(ISSUE_NAMES[check])}</span><span class='marks'>" in page
+        assert f"{len(rows)} {rows['severity'].iloc[0]} in the sample" in page
 
 
 def test_sample_record_opens_and_the_landing_page_comes_back(app):
     app.button(key="try_sample").click().run()
     assert not app.exception, app.exception
+    assert app.query_params["view"] == "sample"  # the review has an address of its own
     assert any("Needs review" in e.value for e in app.error)  # the verdict banner, on the same page
     app.button(key="check_another").click().run()
     assert not app.exception, app.exception
-    assert app.button(key="submit").label == "Submit your report"
-    assert not app.session_state["submitted"]
+    assert on_landing_page(app) and "view" not in app.query_params
+
+
+def test_uploads_are_forgotten_when_the_visitor_goes_back(app):
+    upload(app, ("record.pdf", SAMPLE.read_bytes()))
+    assert app.query_params["view"] == "upload"
+    assert app.session_state["submitted"] and app.session_state["records"]
+    del app.query_params["view"]  # the browser's Back button
+    app.run()
+    assert on_landing_page(app)
+    assert not app.session_state["submitted"] and not app.session_state["records"] and not app.session_state["analyses"]
+
+
+def test_a_refreshed_review_says_why_it_is_gone():
+    app = AppTest.from_file(str(ROOT / "app.py"), default_timeout=60)
+    app.query_params["view"] = "upload"  # a refresh starts a new session, and the file is not in it
+    app.run()
+    assert on_landing_page(app)
+    assert "FermentIQ doesn't keep files" in app.info[0].value
+
+
+def test_settings_survive_a_visit_to_the_landing_page(app, record):
+    open_sample(app, record)
+    app.number_input(key="set_od_warning_level").set_value(0.98).run()
+    app.button(key="check_another").click().run()
+    app.button(key="try_sample").click().run()
+    assert app.number_input(key="set_od_warning_level").value == 0.98
+
+
+def test_reviewing_the_sample_does_not_change_it(record):
+    # one copy of the sample is shared by all visitors, so no check or report may write into it
+    tables = ("process", "pellets", "od", "signatures")
+    before = deepcopy(record)
+    findings, kin = run_checks(record), analyze(record)
+    build_html_report(record, findings, kin), build_excel(record, findings, kin), build_pdf(record, findings, kin)
+    assert all(getattr(record, name).equals(getattr(before, name)) for name in tables)
+    assert (record.header, record.notes) == (before.header, before.notes)
 
 
 def test_a_filter_click_moves_nothing(app):
