@@ -48,6 +48,9 @@ ISSUE_NAMES = {
 }
 
 SEVERITY_LABELS = {"critical": "Critical", "major": "Major", "minor": "Minor"}
+# What each one means, in the words shown to readers. A record with nothing worse than major gets "Pass with comments".
+SEVERITY_MEANINGS = {"critical": "a recorded number is wrong", "major": "a gap a reviewer would ask you to correct",
+                     "minor": "a style issue to fix next time"}
 
 
 def run_title(record, kin):

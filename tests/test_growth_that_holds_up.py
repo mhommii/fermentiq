@@ -367,6 +367,7 @@ def test_the_highest_reading_is_not_called_growing_after_a_fall():
 
 def text_of(html):
     html = re.sub(r"<style>.*?</style>|data:image/png;base64,[^\"]*", " ", html, flags=re.DOTALL)
+    html = html.replace("<span class='fq-wide'>", "")  # the rest of a word group, which a phone leaves out
     return " ".join(unescape(re.sub(r"<[^>]+>", " ", html)).split())
 
 

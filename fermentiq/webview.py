@@ -13,7 +13,7 @@ from math import isnan
 
 from .checks import CHECK_TABLES, is_correction
 from .guidance import how_to_fix
-from .html_report import ISSUE_NAMES, SEVERITY_LABELS
+from .html_report import ISSUE_NAMES, SEVERITY_LABELS, SEVERITY_MEANINGS
 from .report import interpretation, key_figures, number, questions_for_review, sample_note, samples_text, verdict
 
 # Checks whose "recorded" text is copied from the record. The others describe what was found ("nothing selected").
@@ -53,7 +53,16 @@ button[kind="primary"], button[kind="primary"] p, button[kind="primary"] span { 
 .st-key-landing .fq-lede { font-size: 1.125rem; line-height: 1.55; color: var(--fq-ink2); max-width: 34em; }
 .st-key-picture { min-height: 580px; }
 @media (min-width: 901px) { .st-key-pitch { padding-top: 2.5rem; } }
-.st-key-filters { row-gap: .75rem; padding-bottom: .75rem; }
+.st-key-filters { row-gap: .5rem; padding-bottom: .75rem; }
+/* the tabs stay in view, under the FermentIQ name, and what the Tab key reaches never hides behind them */
+[data-testid="stTabs"] [role="tablist"] { position: sticky; top: 3.75rem; z-index: 5; background: #0b1120; }
+[data-testid="stMain"] { scroll-padding-top: 7.5rem; }
+/* another tab opens at its start, however far down the page is: a panel is only as high as the screen in its first
+   instant, so the browser moves the page up to where the tabs are */
+[data-testid="stTabs"] [role="tabpanel"] { min-height: calc(100dvh - 15.5rem); animation: fq-open 1ms step-end; }
+@keyframes fq-open { from { height: 0; overflow: hidden; } }
+@media (max-height: 480px) { [data-testid="stTabs"] [role="tablist"] { position: static; } }  /* a phone on its side */
+[data-testid="stPopoverBody"] { width: 22rem; max-width: calc(100vw - 2rem); }  /* stays inside the page's edge */
 
 /* shared */
 .fq { color: var(--fq-ink); font-size: 1rem; line-height: 1.5; }
@@ -72,6 +81,21 @@ button[kind="primary"], button[kind="primary"] p, button[kind="primary"] span { 
   border-radius: 2px; font-family: "Times New Roman", "Liberation Serif", Tinos, serif; font-size: 1.0625rem;
   line-height: 1.5; overflow-wrap: anywhere; }
 .fq-struck { text-decoration: line-through 1.5px var(--fq-pen); }
+.fq-struck, .fq-entries .right { white-space: nowrap; }  /* a number stays beside its unit */
+
+/* several files: one line each, with the result beside the name */
+.st-key-which_record { padding-bottom: 1rem; }
+.st-key-which_record [role="radiogroup"] { width: 100%; flex-wrap: nowrap; align-items: stretch; gap: 0;
+  max-height: 16.5rem; overflow-y: auto; border-bottom: 1px solid var(--fq-line); }
+.st-key-which_record [role="radiogroup"] > div { display: grid; flex: none; column-gap: 1.5rem; align-items: center;
+  grid-template-columns: minmax(0, 24rem) minmax(0, 1fr); padding: .45rem 0; position: relative;
+  border-top: 1px solid var(--fq-line); }
+.st-key-which_record label[data-testid="stRadioOption"]::after { content: ""; position: absolute; inset: 0;
+  cursor: pointer; }  /* the whole line can be pressed */
+.st-key-which_record [data-testid="stRadioCaption"] { margin: 0; padding: 0; }
+.st-key-which_record [data-testid="stRadioCaption"] * { opacity: 1; font-size: 1rem; }
+.st-key-which_record [data-testid="stRadioCaption"] p { color: var(--fq-ink2); }
+.st-key-which_record [data-testid="stRadioCaption"] strong { color: var(--fq-ink); font-weight: 500; }
 
 /* top of a review */
 .st-key-review_top > :first-child { flex: 1 1 20rem; min-width: 0; }
@@ -91,7 +115,7 @@ button[kind="primary"], button[kind="primary"] p, button[kind="primary"] span { 
 
 /* findings: entries on the left, the reason and the fix on the right */
 .fq-group + .fq-group { margin-top: 2.5rem; }
-.fq-group > header { display: flex; align-items: center; gap: .6rem; padding-bottom: .6rem; }
+.fq-group > header { display: flex; align-items: baseline; gap: .6rem; padding-bottom: .6rem; }
 .fq-group > header span:last-child { color: var(--fq-ink2); }
 .fq-issue { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem 3rem; border-top: 1px solid var(--fq-line);
   padding: 1rem 0 1.1rem; }
@@ -109,6 +133,11 @@ button[kind="primary"], button[kind="primary"] p, button[kind="primary"] span { 
 .fq-advice p + p { margin-top: .4rem; }
 .fq-advice b { font-weight: 500; color: var(--fq-mint); }
 
+/* the charts stand side by side, so their texts take the same room: more lines on a narrower page */
+@media (min-width: 641px) { .fq-chart { min-height: 5.6rem; } }
+@media (min-width: 641px) and (max-width: 1020px) { .fq-chart { min-height: 6.8rem; } }
+@media (min-width: 641px) and (max-width: 830px) { .fq-chart { min-height: 8.6rem; } }
+
 /* lists and number tables */
 .fq-list { max-width: 44em; }
 .fq h2 + ul, .fq h2 + ol, .fq h2 + .fq-scroll { margin-top: .75rem; }
@@ -125,7 +154,9 @@ button[kind="primary"], button[kind="primary"] p, button[kind="primary"] span { 
 
 /* rest of the landing page */
 .fq-key { color: var(--fq-ink2); margin-top: .35rem !important; }
-.fq-key .fq-mark { margin: 0 .35em 0 .6em; }
+.fq-legend { list-style: none; display: flex; flex-wrap: wrap; gap: .1rem 1.75rem; }
+.fq-legend li { margin: 0; font-size: 1rem; }
+.fq-legend .fq-mark { margin-right: .5em; }
 .fq-checks { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2rem 2.5rem; margin-top: 1.5rem; }
 .fq-checks h3 { border-bottom: 1px solid var(--fq-line); padding-bottom: .45rem; margin-bottom: .4rem; }
 .fq-checks ul { list-style: none; }
@@ -143,7 +174,20 @@ button[kind="primary"], button[kind="primary"] p, button[kind="primary"] span { 
   .fq-issue { grid-template-columns: 1fr; }
 }
 @media (max-width: 640px) {
+  /* a review: what needs attention shows on the first screen */
   .fq-title h1 { font-size: 1.75rem; }
+  .fq-title p, .fq-result p { font-size: .9375rem; line-height: 1.4; }
+  .st-key-actions { gap: .5rem; }  /* three buttons in one row: two of them do without their picture */
+  .st-key-actions button { padding-inline: .7rem; }
+  .st-key-actions button[kind="secondary"] [data-has-shortcut] > span:first-child { display: none; }
+  .fq-result { padding: 0 0 .25rem; }
+  .fq h2.fq-call { font-size: 1.5rem; }
+  .fq-wide { display: none; }
+  [data-testid="stTabs"] [role="tabpanel"] { min-height: calc(100dvh - 19rem); }  /* the footer is higher here */
+  .st-key-which_record { padding-bottom: 0; }
+  .st-key-which_record [role="radiogroup"] { max-height: 18rem; }
+  .st-key-which_record [role="radiogroup"] > div { grid-template-columns: minmax(0, 1fr); }
+  .st-key-which_record [data-testid="stRadioCaption"] { padding-left: 1.5rem; }
   .fq-figures { column-gap: .9rem; }
   .fq-figures .value { font-size: 1.375rem; }
   .fq-figures dt, .fq-figures .note { font-size: .875rem; line-height: 1.35; }
@@ -151,6 +195,19 @@ button[kind="primary"], button[kind="primary"] p, button[kind="primary"] span { 
   .fq-entries li { grid-template-columns: 4rem minmax(0, 1fr); }
   .fq-entries .values { grid-column: 1 / -1; margin-top: .15rem; }
   .fq-checks, .fq-two { grid-template-columns: 1fr; }
+}
+
+/* on paper: dark on white, without what can only be pressed */
+@media print {
+  :root { --fq-paper: #efeee8; --fq-mint: #0b6b4f; --fq-ink: #111; --fq-ink2: #444; --fq-line: #bbb; }
+  html, body, .stApp, [data-testid="stTabs"] [role="tablist"] { background: #fff !important; color: #111 !important; }
+  [data-testid="stHeader"], .st-key-actions, .st-key-filters, .st-key-picture, [role="tablist"],
+    [data-testid="stFileUploader"], .st-key-try_sample, .st-key-submit { display: none !important; }
+  .fq-mark, .fq-paper, .stVegaLiteChart { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  .stVegaLiteChart { background: #0b1120; }
+  [data-testid="stTabs"] [role="tabpanel"], .fq-chart { min-height: 0; }
+  .fq-issue, .fq-entries li, .fq tr { break-inside: avoid; }
+  .fq h2, .fq-group > header { break-after: avoid; }
 }
 </style>"""
 
@@ -202,8 +259,10 @@ def result_panel(findings, kin):
     """The overall verdict and the three key numbers."""
     _, label, severity, reason = verdict(findings)
     names = ("Growth rate, μmax", "Doubling time", "Maximum OD600")
-    cells = "".join(f"<div><dt>{name}</dt><dd class='value'>{value}</dd><dd class='note'>{note}</dd></div>"
-                    for name, (value, note) in zip(names, key_figures(kin)))
+    # on a phone each name and note gets one line, so ", μmax" and ", R² 0.991" are left out there
+    short = lambda text: re.sub("(, (?:μmax|R² .*))$", r"<span class='fq-wide'>\1</span>", text)
+    cells = "".join(f"<div><dt>{short(name)}</dt><dd class='value'>{value}</dd>"
+                    f"<dd class='note'>{short(note)}</dd></div>" for name, (value, note) in zip(names, key_figures(kin)))
     return (f"<section class='fq fq-result'><div><h2 class='fq-call'>{mark(severity)}{e(label)}</h2>"
             f"<p>{e(reason)}</p></div><dl class='fq-figures'>{cells}</dl></section>")
 
@@ -241,19 +300,21 @@ def _issue(rows, name_severity):
 def findings_list(shown, group_by="Severity"):
     """The findings under one heading per severity, page or sample. An issue in several samples is one entry."""
     if group_by == "Severity":
-        groups = [(f"{mark(key)}<h2>{label}</h2>", shown[shown["severity"] == key])
+        groups = [(f"{mark(key)}<h2>{label}</h2>", shown[shown["severity"] == key], SEVERITY_MEANINGS[key])
                   for key, label in SEVERITY_LABELS.items()]
     else:
         # what is on page 4 stays together; findings about several pages (or samples) come last, under one heading
         where = shown[group_by.lower()].astype(str)
         single = sorted({w for w in where if w.isdigit()}, key=int)
         rest = "Several pages" if group_by == "Page" else "Several samples or the whole run"
-        groups = [(f"<h2>{group_by} {w}</h2>", shown[where == w]) for w in single]
-        groups.append((f"<h2>{rest}</h2>", shown[~where.isin(single)]))
+        groups = [(f"<h2>{group_by} {w}</h2>", shown[where == w], "") for w in single]
+        groups.append((f"<h2>{rest}</h2>", shown[~where.isin(single)], ""))
     parts = []
-    for heading, rows in groups:
+    for heading, rows, meaning in groups:
         if len(rows):
             count = f"{len(rows)} finding{'s' if len(rows) != 1 else ''}"
+            if meaning:  # on a phone it takes the whole line: the count is on the filter right above
+                count = f"<span class='fq-wide'>{count}: </span>{meaning}"
             issues = "".join(_issue(issue, group_by != "Severity") for _, issue in rows.groupby("check", sort=False))
             parts.append(f"<section class='fq-group'><header>{heading}<span>{count}</span></header>{issues}</section>")
     return f"<div class='fq'>{''.join(parts)}</div>"
@@ -330,7 +391,8 @@ def checks_index(found):
                      f"<span class='fq-sr'>{count} {severity} in the sample</span></span>") if count else ""
             items.append(f"<li class='{'hit' if count else ''}'><span>{e(name)}</span>{marks}</li>")
         columns.append(f"<div><h3>{title}</h3><ul>{''.join(items)}</ul></div>")
-    key = ("<p class='fq-key'>Each mark is a problem found in the sample record:"
-           + "".join(f" {mark(severity)}{severity}" for severity in SEVERITY_LABELS) + "</p>") if found else ""
+    key = ("<p class='fq-key'>Each mark is a problem found in the sample record.</p><ul class='fq-key fq-legend'>"
+           + "".join(f"<li>{mark(severity)}{label}: {SEVERITY_MEANINGS[severity]}</li>"
+                     for severity, label in SEVERITY_LABELS.items()) + "</ul>") if found else ""
     return (f"<section class='fq'><h2>{len(ISSUE_NAMES)} checks on every record</h2>{key}"
             f"<div class='fq-checks'>{''.join(columns)}</div></section>")

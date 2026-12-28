@@ -43,6 +43,7 @@ Turning the same record into growth kinetics usually means retyping it into a sp
 - An overall verdict and the key numbers, then every finding with its page, the right value and how to fix it,
   grouped by severity, page or sample
 - Questions to settle with the team, charts that show a sample's values when you point at it, and the full report
+- Several records at once: a list shows the result of each, so you know which one to open first
 
 ![The review of the sample record: verdict, growth rate, and wrong pellet weights with the right ones beside them](docs/review-page.png)
 
@@ -96,7 +97,7 @@ fermentiq/style.py             report themes
 fermentiq/charts.py            the same four charts as images for the reports, drawn in any theme
 fermentiq/html_report.py       themed HTML report
 fermentiq/exports.py           PDF, Excel and chart-image downloads
-static/                        the only public folder: the font files and the FermentIQ name
+static/                        the only public folder: the fonts, the FermentIQ name and a copy of the sample
 scripts/make_public_sample.py  anonymized sample from a private record (dev only)
 tests/                         public tests on the anonymized sample
 ```

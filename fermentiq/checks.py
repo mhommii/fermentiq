@@ -138,7 +138,7 @@ def check_pellet_math(record, cfg):
         if actual < 0:
             findings.append(Finding(
                 "pellet_negative", "critical", row["sample"], "tube_pellet_g",
-                f"{row['tube_pellet_g']:.4f} g", f"> {row['tube_g']:.4f} g",
+                f"{row['tube_pellet_g']:.4f} g", f"more than {row['tube_g']:.4f} g",
                 "Tube + pellet weighs LESS than the empty tube, so one of the weights is wrong."))
         if abs(actual - row["pellet_g"]) > cfg.pellet_tolerance_g:
             weights = f"{row['tube_pellet_g']:.4f} - {row['tube_g']:.4f}"
@@ -178,14 +178,14 @@ def check_od(record, cfg):
         elif cfg.od_warning_level <= a < cfg.od_linear_limit and df == 1:
             findings.append(Finding(
                 "od_near_saturation", "major", row["sample"], "a_raw_1", f"{a:.3f}",
-                f"< {cfg.od_warning_level} or diluted",
+                f"below {cfg.od_warning_level}, or diluted",
                 "Reading is close to the spectrophotometer's linear limit and was not diluted, "
                 "so it is probably underestimated. Compare undiluted vs diluted readings of later samples."))
         if df > 1:
             if np.isnan(row["a_corrected_1"]):
                 if not has_digit(row["raw_a_corrected_1"]):  # an entry that can't be read is check_readings' finding
                     findings.append(Finding("od_corrected_missing", "major", row["sample"], "a_corrected_1",
-                                            row["raw_a_corrected_1"] or "blank", "DF x A",
+                                            row["raw_a_corrected_1"] or "blank", "the dilution factor times A",
                                             "Diluted sample has no corrected absorbance."))
             elif not np.isnan(row["a_diluted_1"]) and abs(row["a_diluted_1"] * df - row["a_corrected_1"]) > 0.002:
                 findings.append(Finding(
@@ -196,7 +196,7 @@ def check_od(record, cfg):
     if len(undiluted_na):
         findings.append(Finding(
             "od_corrected_na", "minor", ", ".join(map(str, undiluted_na["sample"])), "a_corrected_1",
-            "N/A", "same as A (DF = 1)",
+            "N/A", "the same as A (DF = 1)",
             "Corrected absorbance column is 'N/A' for undiluted samples. With DF = 1 it should repeat A, "
             "so the final value is recorded in one consistent column."))
     if len(od) and (od["raw_a_raw_2"].str.upper().isin(["N/A", ""])).all():
@@ -246,7 +246,8 @@ def check_times(record, cfg):
     if no_unit:
         samples = sorted({str(r["sample"]) for r in no_unit}, key=int)
         findings.append(Finding("time_units", "minor", ", ".join(samples), "time_point",
-                                "number without unit", "e.g. 'T = 332 min'", "Time point written without units.",
+                                "number without unit", "a number with its unit, such as 'T = 332 min'",
+                                "Time point written without units.",
                                 page=page_span(row_pages(pd.DataFrame(no_unit)))))
     return findings
 
@@ -293,7 +294,7 @@ def check_pellet_vs_od(record, cfg):
     if r < 0.5:
         low, high = valid["pellet_actual"].min() * 1000, valid["pellet_actual"].max() * 1000
         return [Finding(
-            "pellet_vs_od", "major", "all", "pellet_g", f"correlation with OD r = {r:.2f}", "r close to 1",
+            "pellet_vs_od", "major", "all", "pellet_g", f"correlation with OD r = {r:.2f}", "close to 1",
             "Pellet weights don't rise with OD600. As a rough rule of thumb, OD600 = 1 is only ~1-2 mg of wet "
             f"E. coli per mL; these pellets are {low:.0f}-{high:.0f} mg. Leftover medium or weighing variation "
             "may dominate. Remove supernatant completely, or use a larger volume / dry cell weight.")]
@@ -324,7 +325,7 @@ def check_gram(record, cfg):
     if selected_by_highlight and len(p):
         findings.append(Finding(
             "highlight_selection", "minor", "all", "gram_performed", "Y chosen by yellow highlight",
-            "circle the choice and strike through the other",
+            "circled, with the other choice struck through",
             "Highlighting isn't a GDP-compliant way to record a choice. It may not show on copies or scans."))
     return findings
 
@@ -353,7 +354,8 @@ def check_signatures(record, cfg):
         if missing:
             findings.append(Finding(
                 "initials_missing", "major", row["sample"], f"{row['table']}.{row['field']}",
-                row["raw"].replace("Operator/Verifier", "").strip() or "blank", "operator/verifier",
+                row["raw"].replace("Operator/Verifier", "").strip() or "blank",
+                "initials of the operator and the verifier",
                 f"Missing {' and '.join(missing)} initials."))
         elif normalize_initials(row["operator"]) == normalize_initials(row["verifier"]):
             findings.append(Finding(
@@ -382,7 +384,7 @@ def check_header(record, cfg):
     findings = []
     if not record.header.get("serial_number"):
         findings.append(Finding(
-            "serial_blank", "major", "-", "serial_number", "blank", "bioreactor serial #",
+            "serial_blank", "major", "-", "serial_number", "blank", "the bioreactor's serial number",
             "Equipment serial number is blank, so the run can't be traced to a specific bioreactor."))
     return findings
 
@@ -408,20 +410,22 @@ def check_formats(record, cfg):
     bad = dates[~dates["raw_date"].str.match(r"^\d{2}/\d{2}/\d{2}$")]
     if len(bad):
         findings.append(Finding("date_format", "minor", ", ".join(map(str, sorted(set(bad["sample"])))),
-                                "date", ", ".join(sorted({date or "blank" for date in bad["raw_date"]})), "DD/MM/YY",
-                                "Date not written in the form's DD/MM/YY format.", page=page_span(row_pages(bad))))
+                                "date", ", ".join(sorted({date or "blank" for date in bad["raw_date"]})),
+                                "in the form DD/MM/YY", "Date not written in the form's DD/MM/YY format.",
+                                page=page_span(row_pages(bad))))
 
     p = used(record.pellets)
     with_units = p[p["raw_tube_g"].str.contains(r"[a-zA-Z]", regex=True) & p["tube_g"].notna()]
     if len(with_units):
         findings.append(Finding("units_in_value", "minor", ", ".join(map(str, with_units["sample"])), "tube_g",
-                                ", ".join(with_units["raw_tube_g"]), "number only (unit is in the header)",
+                                ", ".join(with_units["raw_tube_g"]),
+                                "a number only (the unit is in the heading)",
                                 "Units written inside numeric cells. This is inconsistent with other rows."))
 
     terms = [term for term in p["raw_streak"].str.replace("\n", " ").unique() if in_words(term)]
     if len(terms) > 1:
         findings.append(Finding(
-            "inconsistent_terms", "minor", "all", "streak", "; ".join(terms), "one standard entry (e.g. 'Performed')",
+            "inconsistent_terms", "minor", "all", "streak", "; ".join(terms), "one standard word, such as 'Performed'",
             "Quadrant streak was recorded with many different, informal words. Use one standard term."))
 
     od = used(record.od)
@@ -430,7 +434,6 @@ def check_formats(record, cfg):
         findings.append(Finding("blank_cells", "minor", ", ".join(map(str, blank["sample"])), "od notes / corrected #2",
                                 "blank", "N/A", "Empty cells in used rows should say N/A."))
     return findings
-
 
 
 ALL_CHECKS = [
