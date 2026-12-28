@@ -1,6 +1,7 @@
 """A batch record is untrusted text. Plant attacks in every text field and check that every output stays safe."""
 
 import io
+import re
 import zipfile
 from pathlib import Path
 
@@ -18,6 +19,9 @@ SAMPLE = Path(__file__).resolve().parents[1] / "samples" / "sample_batch_record.
 SCRIPT = "<script>alert(1)</script>"
 FORMULA = '=HYPERLINK("http://evil.example","x")'
 MARKDOWN = "![x](http://evil.example/p.png) [click](http://evil.example)"
+ADDRESSES = "http://evil.example HTTPS://evil.example/x www.evil.example me@evil.example"
+# what the page's Markdown turns into a link on its own, after it has removed the backslashes
+BECOMES_A_LINK = re.compile(r"https?://|www\.|[-.\w+]@[-\w]", re.IGNORECASE)
 
 
 @pytest.fixture(scope="module")
@@ -55,6 +59,13 @@ def test_markdown_escape_blocks_links_images_and_streamlit_syntax():
     shown = md_escape(MARKDOWN + " :red[x] :material/home: $x$ **b**\n# heading")
     for raw in ("![", "](", ":red[", ":material/", "$x$", "**", "\n"):
         assert raw not in shown
+
+
+def test_web_and_mail_addresses_never_become_links():
+    assert BECOMES_A_LINK.search(ADDRESSES)
+    shown = re.sub(r"\\(.)", r"\1", md_escape(f"(see {ADDRESSES})"))
+    assert not BECOMES_A_LINK.search(shown)
+    assert shown.replace("\u2060", "") == f"(see {ADDRESSES})"  # it still reads the same
 
 
 def test_review_questions_are_escaped_for_the_app(hostile):

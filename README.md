@@ -68,7 +68,8 @@ python -m fermentiq "record.pdf" --theme lab
 
 ## Project layout
 ```
-app.py                         Streamlit app (landing page with upload box, tabs, themes, downloads)
+app.py                         starts the web app and loads the current code
+fermentiq/webapp.py            the app's pages (landing page with upload box, tabs, themes, downloads)
 fermentiq/hero.py              the landing page's 3D picture (self-contained HTML, no outside files)
 fermentiq/parse_record.py      PDF -> structured tables (keeps raw text for GDP checks)
 fermentiq/checks.py            data-integrity and GDP checks -> findings

@@ -7,7 +7,7 @@ Each check looks at the parsed record and returns Findings. Severity levels:
 """
 
 import re
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, fields
 
 import numpy as np
 import pandas as pd
@@ -51,10 +51,14 @@ def check_pellet_math(record, cfg):
                 f"{row['tube_pellet_g']:.4f} g", f"> {row['tube_g']:.4f} g",
                 "Tube + pellet weighs LESS than the empty tube, so one of the weights is wrong."))
         if abs(actual - row["pellet_g"]) > cfg.pellet_tolerance_g:
-            findings.append(Finding(
-                "pellet_calc", "critical", row["sample"], "pellet_g",
-                f"{row['pellet_g']:.4f} g", f"{actual:.4f} g",
-                f"Calculated pellet weight doesn't match {row['tube_pellet_g']:.4f} - {row['tube_g']:.4f}."))
+            weights = f"{row['tube_pellet_g']:.4f} - {row['tube_g']:.4f}"
+            if actual > 0:
+                expected, message = f"{actual:.4f} g", f"Calculated pellet weight doesn't match {weights}."
+            else:  # never tell anyone to write down a pellet that weighs nothing or less
+                expected = "recalculated once the tube weights are corrected"
+                message = f"{weights} gives {actual:.4f} g, which can't be the weight of a pellet."
+            findings.append(Finding("pellet_calc", "critical", row["sample"], "pellet_g",
+                                    f"{row['pellet_g']:.4f} g", expected, message))
     return findings
 
 
@@ -385,8 +389,7 @@ def run_checks(record, cfg=None):
     findings = [f for check in ALL_CHECKS for f in check(record, cfg)]
     for finding in findings:
         finding.page = finding.page or finding_page(record, finding)  # a check may already know the page
-    df = pd.DataFrame([f.__dict__ for f in findings])
-    if len(df):
-        df["severity"] = pd.Categorical(df["severity"], SEVERITY_ORDER, ordered=True)
-        df = df.sort_values(["severity", "check"], kind="stable").reset_index(drop=True)
-    return df
+    # the column names are given so a record with nothing to flag still has a severity column to count
+    df = pd.DataFrame([asdict(f) for f in findings], columns=[field.name for field in fields(Finding)])
+    df["severity"] = pd.Categorical(df["severity"], SEVERITY_ORDER, ordered=True)
+    return df.sort_values(["severity", "check"], kind="stable").reset_index(drop=True)
