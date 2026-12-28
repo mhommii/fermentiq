@@ -7,6 +7,8 @@ package (`fermentiq/`) that reviews bioreactor batch records like a QA reviewer 
 - Python computes; models never do. Every number in a finding or report comes from Python code
   (checks.py, kinetics.py). An AI model may only extract text into the BatchRecord schema or
   explain findings that Python already produced.
+- Never guess a reading. An entry that isn't clearly one value is flagged (`checks.check_readings`) and left
+  out of every result.
 - Privacy promise: uploads are analyzed in memory for the visitor's session only. Nothing from an
   uploaded file is written to disk, logged, cached across sessions, or sent anywhere unless a
   signed-in user opts in. Never weaken this without Hommi's explicit OK.

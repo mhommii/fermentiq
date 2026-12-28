@@ -15,6 +15,7 @@ from .report import interpretation, number, questions_for_review, run_id, verdic
 from .style import get_theme
 
 ISSUE_NAMES = {
+    "missing_reading": "Missing or unclear reading",
     "pellet_calc": "Pellet weight calculation",
     "pellet_negative": "Impossible pellet weight",
     "copied_value": "Possible copied value",
