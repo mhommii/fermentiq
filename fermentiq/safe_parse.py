@@ -64,22 +64,34 @@ def _address_space_now():
     return 0
 
 
-def _child_main(conn, worker, payload, memory_limit):
+def _child_main(file, answer, worker, memory_limit):
+    """What the child does: take the file from one pipe, run the worker and answer through the other."""
     try:
+        payload = file.recv()
         # numpy and friends reserve address space per CPU core at import, so the start-up size depends on
         # the machine: cap the growth on top of it, not the absolute size. MemoryError past this.
         start_size = _address_space_now()
         if resource and start_size:  # known on Linux, where the live app runs
             resource.setrlimit(resource.RLIMIT_AS, (start_size + memory_limit,) * 2)
-        conn.send(("ok", worker(payload)))
+        answer.send(("ok", worker(payload)))
     except (UploadRejected, RecordError) as error:  # only FermentIQ's own plain-language messages
-        conn.send(("rejected", str(error)))
+        answer.send(("rejected", str(error)))
     except MemoryError:
-        conn.send(("failed", "memory"))
+        answer.send(("failed", "memory"))
     except BaseException as error:  # library errors can quote file bytes: send only the error's type name
-        conn.send(("failed", type(error).__name__))
+        answer.send(("failed", type(error).__name__))
     finally:
-        conn.close()
+        answer.close()
+
+
+def _hand_over(pipe, payload):
+    """Send the file to the child. Runs beside _run, because a child that stopped reading would block it."""
+    try:
+        pipe.send(payload)
+    except Exception:  # the child is gone; _run hears that from the other pipe
+        pass
+    finally:
+        pipe.close()
 
 
 def _unreadable(code):
@@ -102,28 +114,35 @@ def run_in_child(worker, payload, timeout_s, memory_limit=MEMORY_LIMIT_BYTES, qu
 
 def _run(worker, payload, timeout_s, memory_limit):
     ctx = mp.get_context("spawn")  # a clean interpreter: safe next to Streamlit's threads
-    parent_conn, child_conn = ctx.Pipe(duplex=False)
-    child = ctx.Process(target=_child_main, args=(child_conn, worker, payload, memory_limit), daemon=True)
+    answer, child_answer = ctx.Pipe(duplex=False)
+    child_file, file = ctx.Pipe(duplex=False)
+    # The file isn't one of the arguments: start() waits until the child has read them all, so with a file among
+    # them a child that died while starting would be waited for without end, whatever the time limit.
+    child = ctx.Process(target=_child_main, args=(child_file, child_answer, worker, memory_limit), daemon=True)
     try:
         child.start()
     except Exception as error:  # the server couldn't start a process at all
-        parent_conn.close()
-        child_conn.close()
+        for pipe in (answer, child_answer, child_file, file):
+            pipe.close()
         raise _unreadable(f"start-{type(error).__name__}") from None
-    child_conn.close()  # the parent only reads; this makes recv() see EOF if the child dies
+    child_answer.close()  # with only its own ends open, the parent notices at once when the child dies
+    child_file.close()
+    sender = threading.Thread(target=_hand_over, args=(file, payload), daemon=True)
+    sender.start()
     try:
-        if not parent_conn.poll(timeout_s):
+        if not answer.poll(timeout_s):
             raise UploadRejected(f"The file took too long to read (limit {timeout_s} s). "
                                  "Upload only the typed batch record")
         try:
-            status, value = parent_conn.recv()
+            status, value = answer.recv()
         except EOFError:  # the child died (for example killed for memory) before answering
             raise _unreadable(f"crash-{child.exitcode}" if child.exitcode is not None else "crash") from None
     finally:
-        parent_conn.close()
+        answer.close()
         if child.is_alive():
             child.kill()
         child.join()
+        sender.join(1)  # ends by itself now that nobody reads the other end
     if status == "rejected":
         raise UploadRejected(value)
     if status == "failed":
