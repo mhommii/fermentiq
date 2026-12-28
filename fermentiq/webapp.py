@@ -13,7 +13,7 @@ from pathlib import Path
 
 import streamlit as st
 
-from . import about, live_charts, webview
+from . import about, live_charts, markup, webview
 from .charts import NO_CHART, charts_for
 from .checks import run_checks
 from .exports import build_chart_zip, build_excel, build_pdf
@@ -49,7 +49,7 @@ def main(code_stamp):
     state.setdefault("reports", {})  # file id -> ((settings, theme), full report page), the latest
     for name, start in CHOICES.items():  # set here, not by the menus, so they survive while no menu is on the page
         state[name] = state.get(name, start)
-    st.html(webview.STYLE)
+    st.html(webview.STYLE + markup.STYLE)
     with st.container(key="back_button"):
         st.html(webview.BACK_BUTTON, unsafe_allow_javascript=True)
     st.logo(str(WORDMARK), size="large")
@@ -285,16 +285,18 @@ def show_review(key, name, settings, result):
                 settings_menu(changed)
             check_another_button()
     st.html(webview.result_panel(findings, kin))
-    findings_tab, questions_tab, growth_tab, process_tab, full_tab = st.tabs(
-        ["Findings", "Questions", "Growth", "Process", "Full report"], key="review_tabs")
+    findings_tab, record_tab, questions_tab, growth_tab, process_tab, report_tab = st.tabs(
+        ["Findings", "Record", "Questions", "Growth", "Process", "Report"], key="review_tabs")
     with findings_tab:
         findings_panel(findings)
+    with record_tab:
+        record_panel(key, record, findings)
     questions_tab.html(webview.questions(findings, df))
     with growth_tab:
         growth_panel(findings, kin)
     with process_tab:
         process_panel(kin)
-    with full_tab:  # last, because its charts take the longest to draw
+    with report_tab:  # last, because its charts take the longest to draw
         st.caption(f"This is the report you download, in the {THEMES[state.theme].label} look. "
                    "You can change the look under Download.")
         st.iframe(full_report(key, settings, result), height="content")
@@ -344,6 +346,16 @@ def findings_panel(findings):
         st.html("<p class='fq'>No findings of the kinds chosen above.</p>")
     else:
         st.html(webview.findings_list(shown, group_by))
+
+
+@st.fragment  # turning a page redraws only the sheet
+def record_panel(key, record, findings):
+    with st.container(horizontal=True, key="sheet_page"):
+        page = st.segmented_control("Page", markup.form_pages(record), required=True, key=f"page_of_{key}",
+                                    default=markup.first_page(record, findings))
+        st.html("<p class='fq fq-key'>What FermentIQ read in the PDF, marked like a reviewer's copy. "
+                "Empty pages are left out.</p>")
+    st.html(markup.record_page(record, findings, page))
 
 
 def chart_panel(column, title, name, kin, note, alt):

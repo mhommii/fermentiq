@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from fermentiq import live_charts, webview
+from fermentiq import live_charts, markup, webview
 from fermentiq.checks import run_checks
 from fermentiq.exports import build_chart_zip, build_excel, build_pdf
 from fermentiq.html_report import build_html_report, run_title
@@ -115,6 +115,28 @@ def test_page_pieces_show_record_text_as_text(hostile):
         assert page.tags <= {"div", "section", "article", "header", "h1", "h2", "h3", "p", "ul", "ol", "li", "span",
                              "b", "i"}, name
         assert page.attributes <= {"class"}, name
+
+
+def test_marked_up_record_shows_record_text_as_text(hostile):
+    record, findings, _ = hostile
+    # it starts like the right number, which is the only text that is also written by hand
+    attack = f"1.5'\"><img src=x onerror=alert(1)><a href='javascript:x'>{SCRIPT}"
+    findings = findings.astype({"recorded": str, "expected": str})
+    findings[["recorded", "expected", "message"]] = attack
+    text = ""
+    for number in markup.form_pages(record):
+        html = markup.record_page(record, findings, number)
+        page = Page(html)
+        assert page.tags <= {"div", "section", "header", "h2", "h3", "p", "ol", "li", "span", "b", "mark", "sup", "img",
+                             "table", "thead", "tbody", "tr", "th", "td"}
+        assert page.attributes <= {"class", "scope", "colspan", "rowspan", "tabindex", "role", "aria-label", "src",
+                                   "alt"}
+        for picture in re.findall("<img.*?>", html):  # the handwriting, nothing else
+            assert re.fullmatch(r"<img src='data:image/svg\+xml;base64,[\w+/=]+' alt='should be 1\.5[^'<>]*'>",
+                                picture)
+        text += page.text
+    assert text.count(attack) >= 2 * len(findings)  # the text is still shown, just harmless
+    assert FORMULA in text and "<img" in markup.record_page(record, findings, 4)
 
 
 def test_on_screen_charts_hold_no_text_from_the_record(hostile):

@@ -81,7 +81,10 @@ button[kind="primary"], button[kind="primary"] p, button[kind="primary"] span { 
   border-radius: 2px; font-family: "Times New Roman", "Liberation Serif", Tinos, serif; font-size: 1.0625rem;
   line-height: 1.5; overflow-wrap: anywhere; }
 .fq-struck { text-decoration: line-through 1.5px var(--fq-pen); }
-.fq-struck, .fq-entries .right { white-space: nowrap; }  /* a number stays beside its unit */
+.fq span:has(+ .be) { margin-right: .4em; }
+.fq .be { color: var(--fq-ink2); margin-right: .25em; }
+.fq .right { color: var(--fq-mint); font-weight: 500; }
+.fq-struck, .fq .be, .fq .right { white-space: nowrap; }  /* a number stays beside its unit */
 
 /* several files: one line each, with the result beside the name */
 .st-key-which_record { padding-bottom: 1rem; }
@@ -125,10 +128,8 @@ button[kind="primary"], button[kind="primary"] p, button[kind="primary"] span { 
 .fq-entries li { display: grid; grid-template-columns: 4rem 6.25rem minmax(0, 1fr); margin: 0; padding: .4rem 0 0;
   font-size: 1rem; }
 .fq-entries .who { font-weight: 500; overflow-wrap: anywhere; }
-.fq-entries .page, .fq-entries .why, .fq-entries .be, .fq-advice .why { color: var(--fq-ink2); }
+.fq-entries .page, .fq-entries .why, .fq-advice .why { color: var(--fq-ink2); }
 .fq-entries .why { display: block; margin-top: .1rem; }
-.fq-entries .be { margin: 0 .3em 0 .45em; }
-.fq-entries .right { color: var(--fq-mint); font-weight: 500; margin-left: .3em; }
 .fq-entries .values, .fq-advice { overflow-wrap: anywhere; }
 .fq-advice p + p { margin-top: .4rem; }
 .fq-advice b { font-weight: 500; color: var(--fq-mint); }
@@ -142,7 +143,7 @@ button[kind="primary"], button[kind="primary"] p, button[kind="primary"] span { 
 .fq-list { max-width: 44em; }
 .fq h2 + ul, .fq h2 + ol, .fq h2 + .fq-scroll { margin-top: .75rem; }
 .fq .fq-list li { margin: 0 0 .7em 1.25em; padding-left: .25em; font-size: 1rem; }
-.fq-scroll { overflow-x: auto; }
+.fq-scroll { overflow-x: auto; position: relative; }  /* so that text for screen readers scrolls with it */
 .fq table { border-collapse: collapse; width: 100%; margin: 0; border: 0; font-variant-numeric: tabular-nums;
   font-size: 1rem; }
 .fq th, .fq td { border: 0; text-align: left; font-weight: 400; white-space: nowrap; }
@@ -177,6 +178,7 @@ button[kind="primary"], button[kind="primary"] p, button[kind="primary"] span { 
   /* a review: what needs attention shows on the first screen */
   .fq-title h1 { font-size: 1.75rem; }
   .fq-title p, .fq-result p { font-size: .9375rem; line-height: 1.4; }
+  [data-testid="stTabs"] [role="tablist"] { gap: .5rem; }  /* so that all of them fit */
   .st-key-actions { gap: .5rem; }  /* three buttons in one row: two of them do without their picture */
   .st-key-actions button { padding-inline: .7rem; }
   .st-key-actions button[kind="secondary"] [data-has-shortcut] > span:first-child { display: none; }
@@ -269,8 +271,8 @@ def result_panel(findings, kin):
 
 # ---------- findings ----------
 
-def _entry(row, why):
-    """Where a finding is, what the record says and what it should be. why: also give the reason."""
+def recorded_and_expected(row):
+    """What the record says and what it should be."""
     recorded, corrected = str(row["recorded"]), is_correction(row)
     if row["check"] in QUOTED and recorded != "blank":
         recorded = f"<span class='fq-paper{' fq-struck' if corrected else ''}'>{e(recorded)}</span>"
@@ -278,11 +280,16 @@ def _entry(row, why):
         recorded = f"<span>{e(recorded)}</span>"
     # a wrong number is struck through with the right one beside it, so "should be" is only read aloud
     should_be, right = ("be fq-sr", "right") if corrected else ("be", "")
+    return (f"{recorded} <span class='{should_be}'>should be</span> "
+            f"<span class='{right}'>{e(row['expected'])}</span>")
+
+
+def _entry(row, why):
+    """Where a finding is, what the record says and what it should be. why: also give the reason."""
     reason = f"<span class='why'>{e(row['message'])}</span>" if why else ""
     return (f"<li><span class='who'>{e(sample_short(row['sample']))}</span> "
             f"<span class='page'>{e(pages(row['page']))}</span> "
-            f"<span class='values'>{recorded} <span class='{should_be}'>should be</span> "
-            f"<span class='{right}'>{e(row['expected'])}</span>{reason}</span></li>")
+            f"<span class='values'>{recorded_and_expected(row)}{reason}</span></li>")
 
 
 def _issue(rows, name_severity):
