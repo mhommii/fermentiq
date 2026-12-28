@@ -13,6 +13,7 @@ from .report import number
 from .style import THEMES
 
 T = THEMES["modern"]
+PAGE = "#0b1120"  # the app's background, as in .streamlit/config.toml
 OD_COLOR, FIT_COLOR = T.series[0], T.series[1]
 HEIGHT = 300
 
@@ -57,7 +58,7 @@ def _od_points(data, field, title):
     y = alt.Y(f"{field}:Q", title=title, axis=alt.Axis(tickCount=6, format="~g"))
     kinds = data.sort_values("full", ascending=False).drop_duplicates("kind")  # one row per kind of dot, full first
     domain = kinds["kind"].tolist()
-    fill, stroke = [[a if full else b for full in kinds["full"]] for a, b in ((OD_COLOR, T.page), (T.page, OD_COLOR))]
+    fill, stroke = [[a if full else b for full in kinds["full"]] for a, b in ((OD_COLOR, PAGE), (PAGE, OD_COLOR))]
     base = alt.Chart(data).encode(x=_x(data), y=y)
     dots = base.mark_point(size=110, filled=True, opacity=1, strokeWidth=2).encode(
         fill=alt.Fill("kind:N", scale=alt.Scale(domain=domain, range=fill),
@@ -127,7 +128,7 @@ def ph(kin):
     rule = hover.mark_rule(color=T.ink_secondary, strokeWidth=1).encode(
         opacity=alt.condition(near, alt.value(0.7), alt.value(0)))
     catch = hover.mark_bar(size=46, opacity=0).add_params(near)
-    dots = lines.mark_point(size=80, filled=True, opacity=1, stroke=T.page, strokeWidth=2)
+    dots = lines.mark_point(size=80, filled=True, opacity=1, stroke=PAGE, strokeWidth=2)
     return _finish(alt.layer(rule, lines.mark_line(strokeWidth=2), dots, catch))
 
 
@@ -149,7 +150,7 @@ def pellet(kin):
         x=alt.X("od:Q", title="OD600", scale=alt.Scale(domain=[0, float(data["od"].max()) * 1.08], nice=False),
                 axis=alt.Axis(grid=False, tickCount=7, format="~g", labelFlush=False)),
         y=alt.Y("pellet:Q", title="Wet pellet (mg)", scale=alt.Scale(domainMin=0), axis=alt.Axis(tickCount=6)))
-    dots = base.mark_point(size=110, filled=True, opacity=1, color=T.series[0], stroke=T.page, strokeWidth=2)
+    dots = base.mark_point(size=110, filled=True, opacity=1, color=T.series[0], stroke=PAGE, strokeWidth=2)
     names = [base.transform_filter(alt.datum.side == side).mark_text(
         dx=dx, align=align, color=T.ink_secondary, fontSize=12).encode(text="sample:N")
         for side, dx, align in (("right", 11, "left"), ("left", -11, "right")) if side in set(data["side"])]

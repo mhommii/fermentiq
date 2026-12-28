@@ -130,6 +130,12 @@ def check_readings(record, cfg):
 
 # ---------- calculations ----------
 
+def number_range(values, digits):
+    """From the smallest to the largest value, such as '0.13–0.28'. One number if they are the same."""
+    low, high = f"{values.min():.{digits}f}", f"{values.max():.{digits}f}"
+    return low if low == high else f"{low}–{high}"
+
+
 def check_pellet_math(record, cfg):
     findings = []
     p = used(record.pellets)
@@ -141,12 +147,12 @@ def check_pellet_math(record, cfg):
                 f"{row['tube_pellet_g']:.4f} g", f"more than {row['tube_g']:.4f} g",
                 "Tube + pellet weighs LESS than the empty tube, so one of the weights is wrong."))
         if abs(actual - row["pellet_g"]) > cfg.pellet_tolerance_g:
-            weights = f"{row['tube_pellet_g']:.4f} - {row['tube_g']:.4f}"
+            weights = f"{row['tube_pellet_g']:.4f}\u00a0−\u00a0{row['tube_g']:.4f}"  # stays on one line
             if actual > 0:
                 expected, message = f"{actual:.4f} g", f"Calculated pellet weight doesn't match {weights}."
             else:  # never tell anyone to write down a pellet that weighs nothing or less
                 expected = "recalculated once the tube weights are corrected"
-                message = f"{weights} gives {actual:.4f} g, which can't be the weight of a pellet."
+                message = f"{weights} gives {actual:.4f} g, which can't be the weight of a pellet.".replace("-", "−")
             findings.append(Finding("pellet_calc", "critical", row["sample"], "pellet_g",
                                     f"{row['pellet_g']:.4f} g", expected, message))
     return findings
@@ -269,7 +275,7 @@ def check_process(record, cfg):
             recorded = f"probe up to {-offset.min():.2f} lower and {offset.max():.2f} higher"
         else:
             size = offset.abs()
-            recorded = (f"probe {'higher' if offset.max() > 0 else 'lower'} by {size.min():.2f}-{size.max():.2f} "
+            recorded = (f"probe {'higher' if offset.max() > 0 else 'lower'} by {number_range(size, 2)} "
                         f"(mean {size.mean():.2f})")
         findings.append(Finding(
             "ph_offset", "major", "all", "ph_probe vs ph_meter", recorded,
@@ -298,12 +304,12 @@ def check_pellet_vs_od(record, cfg):
         return []
     r = np.corrcoef(valid["od"], valid["pellet_actual"])[0, 1]
     if r < 0.5:
-        low, high = valid["pellet_actual"].min() * 1000, valid["pellet_actual"].max() * 1000
         return [Finding(
             "pellet_vs_od", "major", "all", "pellet_g", f"correlation with OD r = {r:.2f}", "close to 1",
-            "Pellet weights don't rise with OD600. As a rough rule of thumb, OD600 = 1 is only ~1-2 mg of wet "
-            f"E. coli per mL; these pellets are {low:.0f}-{high:.0f} mg. Leftover medium or weighing variation "
-            "may dominate. Remove supernatant completely, or use a larger volume / dry cell weight.")]
+            "Pellet weights don't rise with OD600. As a rough rule of thumb, OD600 = 1 is only ~1–2 mg of wet "
+            f"E. coli per mL; these pellets are {number_range(valid['pellet_actual'] * 1000, 0)} mg. Leftover medium "
+            "or weighing variation may dominate. Remove supernatant completely, or use a larger volume / dry cell "
+            "weight.")]
     return []
 
 
@@ -381,7 +387,7 @@ def check_signatures(record, cfg):
         findings.append(Finding(
             "initials_unknown", "minor", ", ".join(map(str, samples)), "initials", token,
             "a name on the group member list",
-            f"Initials '{token}' are not on the GROUP MEMBERS list. Add them, or correct a typo.",
+            "These initials are not on the GROUP MEMBERS list, so nobody can tell who made the entry.",
             page=page_span(row_pages(pd.DataFrame(rows)))))
     return findings
 
@@ -406,7 +412,7 @@ def check_unused_rows(record, cfg):
             findings.append(Finding(
                 "unused_rows", "minor", ", ".join(map(str, unused["sample"])), f"{name} table",
                 "left blank", "struck through with a line, initials and date",
-                f"Unused rows in the {name} table should be struck through so nothing can be added later."))
+                "Something could still be added in a row that is left open."))
     return findings
 
 

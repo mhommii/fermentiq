@@ -1,9 +1,40 @@
-"""What to do about each finding: one plain Good Documentation Practice (GDP) step per check.
+"""What each finding is called, and what to do about it: one plain Good Documentation Practice (GDP) step per check.
 
-Fixed text written by people, not generated: the numbers in a finding come from checks.py, and this
-only says how to correct the record. Every check in html_report.ISSUE_NAMES must have an entry here
-(a test enforces it).
+Fixed text written by people, not generated: the numbers in a finding come from checks.py, and this only says how to
+correct the record. Every check needs a name and a step (a test enforces it).
 """
+
+ISSUE_NAMES = {
+    "missing_reading": "Missing or unclear reading",
+    "pellet_calc": "Pellet weight calculation",
+    "pellet_negative": "Impossible pellet weight",
+    "copied_value": "Possible copied value",
+    "od_not_diluted": "OD not diluted",
+    "od_near_saturation": "OD near instrument limit",
+    "od_corrected_calc": "Corrected OD calculation",
+    "od_corrected_missing": "Corrected OD missing",
+    "od_corrected_na": "Corrected OD recorded as N/A",
+    "od_replicate_missing": "OD replicate not measured",
+    "time_vs_clock": "Time point vs clock time",
+    "time_cross_page": "Time point differs between pages",
+    "time_units": "Time point without units",
+    "ph_offset": "pH probe vs meter offset",
+    "temp_deviation": "Temperature out of range",
+    "setpoint_change": "Setpoint changed",
+    "pellet_vs_od": "Pellet weight doesn't track OD",
+    "gram_inconsistent": "Gram stain inconsistent with organism",
+    "gram_selection_missing": "Gram stain Y/N not selected",
+    "highlight_selection": "Choice marked by highlighting",
+    "initials_missing": "Missing initials",
+    "self_verified": "Operator verified own entry",
+    "initials_unknown": "Initials not on member list",
+    "serial_blank": "Equipment serial number blank",
+    "unused_rows": "Unused rows not struck through",
+    "date_format": "Date format",
+    "units_in_value": "Units inside numeric cells",
+    "inconsistent_terms": "Inconsistent terminology",
+    "blank_cells": "Blank cells (should be N/A)",
+}
 
 # How every correction below is made on a paper record: never erase, overwrite or use correction fluid.
 CORRECTION = "strike through the wrong entry with one line, write the correct value beside it, then initial and date"

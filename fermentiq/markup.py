@@ -12,8 +12,9 @@ import re
 from base64 import b64encode
 
 from .checks import DATE_FORMAT, form_tables, is_correction, lacks_unit, run_samples
+from .guidance import ISSUE_NAMES
 from .hero import PEN
-from .html_report import ISSUE_NAMES, SEVERITY_LABELS
+from .report import SEVERITY_LABELS
 from .webview import e, mark, recorded_and_expected
 
 # table -> its name, and its columns: (field, heading on the form, what its initials are stored under, columns the

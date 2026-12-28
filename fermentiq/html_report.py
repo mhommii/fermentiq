@@ -1,327 +1,148 @@
-"""The batch report as one self-contained HTML page (charts embedded), in any Theme.
+"""The report as one web page that needs nothing else: its fonts and charts are inside it.
 
-Open it in any browser; Ctrl+P -> Save as PDF gives a printable copy in the same theme.
+It is made of the pieces of the app's own page (webview.py), in the order of the PDF. What only helps on paper, a box
+to tick for every entry and lines to sign on, shows when the page is printed.
 """
 
 import base64
-from datetime import datetime
-from html import escape
+from functools import cache
 from pathlib import Path
 
-from . import about
-from .charts import NO_CHART, charts_for, render_png
-from .guidance import how_to_fix
-from .report import (interpretation, key_figures, number, questions_for_review, run_date, run_id, run_size, sample_note,
-                     verdict)
+from . import about, webview
+from .charts import chart_panels, render_png
+from .report import SIGN_HERE, checked_on, headline, run_id
 from .style import get_theme
+from .webview import e
 
-ISSUE_NAMES = {
-    "missing_reading": "Missing or unclear reading",
-    "pellet_calc": "Pellet weight calculation",
-    "pellet_negative": "Impossible pellet weight",
-    "copied_value": "Possible copied value",
-    "od_not_diluted": "OD not diluted",
-    "od_near_saturation": "OD near instrument limit",
-    "od_corrected_calc": "Corrected OD calculation",
-    "od_corrected_missing": "Corrected OD missing",
-    "od_corrected_na": "Corrected OD recorded as N/A",
-    "od_replicate_missing": "OD replicate not measured",
-    "time_vs_clock": "Time point vs clock time",
-    "time_cross_page": "Time point differs between pages",
-    "time_units": "Time point without units",
-    "ph_offset": "pH probe vs meter offset",
-    "temp_deviation": "Temperature out of range",
-    "setpoint_change": "Setpoint changed",
-    "pellet_vs_od": "Pellet weight doesn't track OD",
-    "gram_inconsistent": "Gram stain inconsistent with organism",
-    "gram_selection_missing": "Gram stain Y/N not selected",
-    "highlight_selection": "Choice marked by highlighting",
-    "initials_missing": "Missing initials",
-    "self_verified": "Operator verified own entry",
-    "initials_unknown": "Initials not on member list",
-    "serial_blank": "Equipment serial number blank",
-    "unused_rows": "Unused rows not struck through",
-    "date_format": "Date format",
-    "units_in_value": "Units inside numeric cells",
-    "inconsistent_terms": "Inconsistent terminology",
-    "blank_cells": "Blank cells (should be N/A)",
+# Every value from a record goes through e(). Should one ever slip through, this keeps it harmless: the page may show
+# its own pictures, fonts and styles, and nothing else. No form, no other address, and no script but the one Streamlit
+# adds when the app shows the page: it tells how high the page is, and is known by its checksum (see test_webapp.py).
+TELLS_ITS_HEIGHT = "sha256-DDFiVuFZGZu7dauH2HVkuyGeSeHw5ZgKt70bMpVHIwk="
+POLICY = (f"default-src 'none'; script-src '{TELLS_ITS_HEIGHT}'; img-src data:; font-src data:; "
+          "style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'")
+WEB_FONTS = Path(__file__).resolve().parents[1] / "static" / "fonts"  # the website's own
+FONT_PARTS = {"latin": "", "greek": "unicode-range: U+0370-03FF; ",
+              "extra": "unicode-range: U+2070-209F, U+2190-21FF, U+2200-22FF; "}  # as in .streamlit/config.toml
+
+STYLE = webview.PIECES + """
+/* the report as a page of its own */
+html { background: var(--page); }
+body { margin: 0; font-family: FiraSans, sans-serif; }
+main { max-width: 66rem; margin: 0 auto; padding: 1.5rem 2rem 2rem; display: grid; gap: 2.25rem; }
+main > * { min-width: 0; }
+.fq-brand { display: flex; justify-content: space-between; gap: 1rem; margin-bottom: 1.75rem !important; }
+.fq-brand b { font-weight: 700; }
+.fq-brand span, .fq-small { color: var(--fq-ink2); }
+.fq-result { border-top: 1px solid var(--fq-line); padding: 1.5rem 0 0; }
+/* titles, texts and charts share their rows, so two charts side by side stand level */
+.fq-charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 2.5rem; margin-top: 1.25rem; }
+.fq-charts figure { display: grid; grid-row: span 3; grid-template-rows: subgrid; margin: 0 0 1.75rem; }
+.fq-charts img { display: block; width: 100%; height: auto; margin-top: .6rem; }
+.fq-charts .fq-key { margin-top: .1rem !important; }
+.fq-sign { display: none; }
+.fq-small { border-top: 1px solid var(--fq-line); padding-top: 1rem !important; }
+@media (max-width: 640px) {
+  main { padding: 1rem 1rem 1.5rem; gap: 1.75rem; }
+  .fq-charts { grid-template-columns: minmax(0, 1fr); }
 }
-
-SEVERITY_LABELS = {"critical": "Critical", "major": "Major", "minor": "Minor"}
-# What each one means, in the words shown to readers. A record with nothing worse than major gets "Pass with comments".
-SEVERITY_MEANINGS = {"critical": "a recorded number is wrong", "major": "a gap a reviewer would ask you to correct",
-                     "minor": "a style issue to fix next time"}
-
-
-def run_title(record, kin):
-    """What a title is made of: ('E. coli', 'BioFlo 120 BIOREACTOR', 'Group A', '02 Oct 2026')."""
-    date = run_date(record)
-    try:
-        date = datetime.strptime(date, "%d/%m/%y").strftime("%d %b %Y")
-    except ValueError:
-        pass
-    organism = kin["settings"].organism_for(record)
-    return organism, record.header.get("equipment", ""), record.header.get("group_id", ""), date
-
-
-def subtitle(record, kin):
-    """One line about the run. A part the record doesn't have is left out."""
-    organism, equipment, group, date = run_title(record, kin)
-    run = f"{organism} growth in {equipment}" if equipment else f"{organism} growth"
-    return " · ".join(part for part in (run, group, date, run_size(kin["table"])) if part)
-
-
-def sample_label(sample):
-    sample = str(sample)
-    if sample in ("all", "-"):
-        return "Run" if sample == "all" else "Record"
-    return ", ".join(f"S{s.strip()}" for s in sample.split(","))
-
-
-def _css(t):
-    return f"""
-:root {{
-  --surface: {t.surface}; --page: {t.page}; --ink: {t.ink}; --ink-2: {t.ink_secondary};
-  --muted: {t.muted}; --line: {t.grid}; --border: {t.border}; --accent: {t.accent}; --pad: {t.table_padding}px;
-  color-scheme: {"dark" if t.dark else "light"};
-}}
-* {{ box-sizing: border-box; }}
-body {{ margin: 0; background: var(--page); color: var(--ink);
-  font: 14px/1.5 "Segoe UI", system-ui, -apple-system, sans-serif; }}
-main {{ max-width: 980px; margin: 32px auto; padding: 0 16px; }}
-section, header {{ background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
-  padding: 24px 28px; margin-bottom: 16px; }}
-h1 {{ font-size: 22px; font-weight: 600; margin: 0 0 4px; }}
-h2 {{ font-size: 16px; font-weight: 600; margin: 0 0 16px; }}
-h2 .num {{ color: var(--accent); font-weight: 600; margin-right: 8px; }}
-h3 {{ font-size: 13px; font-weight: 600; margin: 20px 0 8px; display: flex; align-items: center; gap: 8px; }}
-a {{ color: var(--accent); }}
-.meta {{ color: var(--ink-2); margin: 0; }}
-.meta-small {{ color: var(--muted); font-size: 12px; margin-top: 8px; display: flex;
-  justify-content: space-between; flex-wrap: wrap; gap: 8px; }}
-.verdict {{ display: flex; align-items: center; gap: 12px; border-left: 6px solid var(--verdict); }}
-.verdict .label {{ font-size: 18px; font-weight: 600; }}
-.verdict .why {{ color: var(--ink-2); }}
-.cards {{ display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }}
-.card {{ border: 1px solid var(--border); border-radius: 8px; padding: 14px 16px; }}
-.card .label {{ color: var(--ink-2); font-size: 12px; }}
-.card .value {{ font-size: 24px; font-weight: 600; margin: 2px 0; }}
-.card .sub {{ color: var(--muted); font-size: 12px; }}
-.counts {{ list-style: none; padding: 0; margin: 6px 0 0; }}
-.counts li {{ display: flex; align-items: center; gap: 8px; font-size: 13px; }}
-.counts b {{ min-width: 18px; }}
-.dot {{ width: 10px; height: 10px; border-radius: 50%; display: inline-block; flex: none;
-  box-shadow: 0 0 0 1px var(--border); }}
-table {{ width: 100%; border-collapse: collapse; font-size: 13px; }}
-th {{ text-align: left; font-weight: 600; color: var(--ink-2); font-size: 12px;
-  border-bottom: 1px solid var(--line); padding: 6px 10px 6px 0; }}
-td {{ border-bottom: 1px solid var(--line); padding: var(--pad) 10px var(--pad) 0; vertical-align: top; }}
-tr:last-child td {{ border-bottom: none; }}
-td.sample {{ white-space: nowrap; font-weight: 600; width: 70px; }}
-td.issue {{ width: 190px; }}
-td.values {{ width: 230px; font-variant-numeric: tabular-nums; }}
-.arrow {{ color: var(--muted); margin: 0 4px; }}
-.expected {{ color: var(--ink-2); }}
-td.why {{ color: var(--ink-2); }}
-td.page {{ white-space: nowrap; width: 44px; color: var(--muted); font-variant-numeric: tabular-nums; }}
-.fix {{ color: var(--ink); margin-top: 4px; }}
-.fix b {{ font-weight: 600; }}
-.num-table td, .num-table th {{ font-variant-numeric: tabular-nums; }}
-.num-table td.r, .num-table th.r {{ text-align: right; padding-right: 18px; }}
-.flag {{ color: var(--muted); font-size: 12px; }}
-details summary {{ cursor: pointer; list-style: none; }}
-details summary::-webkit-details-marker {{ display: none; }}
-details summary h3::after {{ content: "Show"; font-weight: 400; color: var(--muted); font-size: 12px; margin-left: 6px; }}
-details[open] summary h3::after {{ content: "Hide"; }}
-figure {{ margin: 16px 0; }}
-figure img {{ width: 100%; height: auto; display: block; border-radius: 6px; }}
-ul.obs, ol.questions {{ margin: 0; padding-left: 20px; }}
-ul.obs li, ol.questions li {{ margin-bottom: 6px; }}
-.note {{ color: var(--muted); font-size: 12px; margin: 0 0 12px; }}
-footer {{ color: var(--muted); font-size: 12px; text-align: center; margin: 8px 0 32px; }}
-@media screen and (max-width: 720px) {{  /* phones: a finding is a short block, not a cut-off table row */
-  main {{ margin: 12px auto; padding: 0 8px; }}
-  section, header {{ padding: 18px 16px; }}
-  .cards {{ grid-template-columns: 1fr 1fr; }}
-  .findings thead {{ display: none; }}
-  .findings, .findings tbody {{ display: block; }}
-  .findings tr {{ display: grid; grid-template-columns: auto auto 1fr; gap: 2px 10px; padding: 12px 0;
-    border-bottom: 1px solid var(--line); }}
-  .findings tr:last-child {{ border-bottom: none; }}
-  .findings td {{ display: block; width: auto; border: 0; padding: 0; }}
-  .findings td.page::before {{ content: "page "; }}
-  .findings td.issue {{ grid-column: 1 / -1; grid-row: 1; font-weight: 600; font-size: 14px; }}
-  .findings td.values, .findings td.why {{ grid-column: 1 / -1; }}
-  figure, .wide {{ overflow-x: auto; }}
-  figure img {{ min-width: 560px; }}  /* swipe sideways: shrunk to a phone's width the axis labels can't be read */
-}}
-@media print {{
-  @page {{ size: A4; margin: 14mm; }}
-  * {{ -webkit-print-color-adjust: exact; print-color-adjust: exact; }}  /* keep the chosen theme on paper */
-  body {{ font-size: 11px; }}
-  main {{ margin: 0; max-width: none; padding: 0; }}
-  section, header {{ margin-bottom: 10px; }}
-  table, figure, .card, h3 {{ break-inside: avoid; }}
-  details summary h3::after {{ content: ""; }}
-}}
+@media print {
+  @page { size: A4; margin: 14mm 16mm; }
+  * { print-color-adjust: exact; -webkit-print-color-adjust: exact; }  /* keep the chosen look on paper */
+  html { font-size: 11.5px; }
+  main { max-width: none; padding: 0; }
+  .fq-result { grid-template-columns: 5fr 6fr; gap: 2.5rem; }
+  .fq-issue { grid-template-columns: 5fr 4fr; gap: .5rem 2rem; }
+  .fq-list { max-width: none; }
+  .fq-entries li { position: relative; padding-left: 1.5rem; }
+  .fq-entries li::before { content: ""; position: absolute; left: 0; top: .7rem; width: .75rem; height: .75rem;
+    border: 1px solid var(--fq-ink2); }  /* to tick once it is corrected */
+  .fq-scroll { overflow: visible; }
+  .fq-charts figure, .fq-sign { break-inside: avoid; }
+  .fq-sign { display: grid; grid-template-columns: 1fr 1fr; gap: 2.5rem; margin: 3rem 0 1.5rem; }
+  .fq-sign p { border-top: 1px solid var(--fq-ink2); padding-top: .3rem; color: var(--fq-ink2); }
+}
 """
 
 
-def _charts(kin, theme, names):
-    """names: (as in charts.ALL_CHARTS, alternative text). A chart without numbers is replaced by the reason."""
-    drawn, parts = charts_for(kin), []
-    for name, alt in names:
-        if name in drawn:
-            data = base64.b64encode(render_png(drawn[name], kin, theme)).decode()
-            parts.append(f'<figure><img src="data:image/png;base64,{data}" alt="{escape(alt)}"></figure>')
-        else:
-            parts.append(f"<p class='meta'>{NO_CHART[name]}</p>")
-    return "".join(dict.fromkeys(parts))  # both growth charts have the same reason: say it once
+@cache
+def _fonts():
+    faces = []
+    for part, characters in FONT_PARTS.items():
+        for weight in (400, 500, 700):
+            data = base64.b64encode((WEB_FONTS / f"fira-sans-{part}-{weight}-normal.woff2").read_bytes()).decode()
+            faces.append(f"@font-face {{ font-family: FiraSans; font-weight: {weight}; {characters}"
+                         f"src: url(data:font/woff2;base64,{data}) format('woff2'); }}\n")
+    return "".join(faces)
 
 
-def _findings_table(rows):
-    first = ~rows["check"].duplicated()  # the same issue in several samples: say how to fix it once
-    body = "".join(
-        f"<tr><td class='sample'>{escape(sample_label(r['sample']))}</td>"
-        f"<td class='page'>{escape(str(r.get('page', '')))}</td>"
-        f"<td class='issue'>{escape(ISSUE_NAMES.get(r['check'], r['check']))}</td>"
-        f"<td class='values'><span class='recorded'>{escape(str(r['recorded']))}</span>"
-        f"<span class='arrow'>→</span><span class='expected'>{escape(str(r['expected']))}</span></td>"
-        f"<td class='why'>{escape(str(r['message']))}"
-        + (f"<div class='fix'><b>How to fix:</b> {escape(how_to_fix(r['check']))}</div>" if is_first else "")
-        + "</td></tr>"
-        for is_first, (_, r) in zip(first, rows.iterrows()))
-    return ("<table class='findings'><thead><tr><th>Sample</th><th>Page</th><th>Issue</th>"
-            "<th>Recorded → Expected</th>"
-            f"<th>Why it matters and how to fix</th></tr></thead><tbody>{body}</tbody></table>")
+def _colors(t):
+    status = "".join(f" --fq-{severity}: {color};" for severity, color in t.status.items())
+    return (f":root {{ color-scheme: {'dark' if t.dark else 'light'}; --page: {t.surface}; --fq-ink: {t.ink}; "
+            f"--fq-ink2: {t.ink_secondary}; --fq-accent: {t.pen}; --fq-line: {t.line}; --fq-paper: {t.paper}; "
+            f"--fq-paper-ink: {t.paper_ink}; --fq-pen: {t.paper_pen};{status} }}\n")
 
 
-def _findings_section(findings, t):
-    parts = []
-    for key, label in SEVERITY_LABELS.items():
-        rows = findings[findings["severity"] == key]
-        if not len(rows):
-            continue
-        heading = f"<h3><span class='dot' style='background:{t.status[key]}'></span>{label} ({len(rows)})</h3>"
-        if key == "minor":
-            parts.append(f"<details class='minor'><summary>{heading}</summary>{_findings_table(rows)}</details>")
-        else:
-            parts.append(heading + _findings_table(rows))
-    return "".join(parts) or "<p class='meta'>No issues found.</p>"
+def _charts(kin, t):
+    """Two side by side, each under its title and what it says. Without numbers for a chart, the reason."""
+    figures = []
+    for title, note, description, plot in chart_panels(kin):
+        picture = ""
+        if plot:
+            data = base64.b64encode(render_png(plot, kin, t, in_report=True)).decode()
+            picture = f"<img src='data:image/png;base64,{data}' alt='{e(description)}'>"
+        figures.append(f"<figure><h3>{e(title)}</h3><p class='fq-key'>{e(note)}</p>{picture}</figure>")
+    return f"<div class='fq fq-charts'>{''.join(figures)}</div>"
 
 
-def _sample_table(df):
-    rows = "".join(
-        f"<tr><td>S{r['sample']}</td><td class='r'>{number(r['t_min'], 0)}</td>"
-        f"<td class='r'>{number(r['od600'], 3)}</td>"
-        f"<td class='r'>{number(r['ph_probe'], 2)}</td><td class='r'>{number(r['ph_meter'], 2)}</td>"
-        f"<td class='r'>{number(r['pellet_recomputed_g'] * 1000, 1)}</td>"
-        f"<td class='flag'>{escape(sample_note(r))}</td></tr>"
-        for _, r in df.iterrows())
-    return ("<div class='wide'><table class='num-table'><thead><tr><th>Sample</th><th class='r'>Time (min)</th>"
-            "<th class='r'>OD600</th><th class='r'>pH probe</th><th class='r'>pH meter</th>"
-            f"<th class='r'>Wet pellet (mg)</th><th>Note</th></tr></thead><tbody>{rows}</tbody></table></div>")
-
-
-def _list_items(markdown_lines, tag):
-    items = []
-    for line in markdown_lines.splitlines():
-        text = line.lstrip("-0123456789. ").strip()
-        if text:
-            items.append(f"<li>{escape(text)}</li>")
-    cls = "obs" if tag == "ul" else "questions"
-    return f"<{tag} class='{cls}'>{''.join(items)}</{tag}>"
-
-
-def write_html_report(record, findings, kin, out_dir="data/private", rid=None, theme=None):
-    rid = rid or run_id(record)
-    report_dir = Path(out_dir) / "reports" / rid
-    report_dir.mkdir(parents=True, exist_ok=True)
-    path = report_dir / "report.html"
-    path.write_text(build_html_report(record, findings, kin, theme), encoding="utf-8")
-    return path
+def _link(url):
+    """A link that can also be read on paper. It opens a page of its own: most sites refuse to show inside another."""
+    return f"<a href='{e(url)}' target='_blank' rel='noopener noreferrer'>{e(about.address(url))}</a>"
 
 
 def build_html_report(record, findings, kin, theme=None):
-    """The full report page as a string. Nothing is written to disk (used by the upload app)."""
-    t = get_theme(theme)
-    df, fit = kin["table"], kin["logistic"]
-    counts = findings["severity"].value_counts()
-    count_items = "".join(
-        f"<li><span class='dot' style='background:{t.status[key]}'></span><b>{counts.get(key, 0)}</b>{label}</li>"
-        for key, label in SEVERITY_LABELS.items())
-    cards = "".join(f'<div class="card"><div class="label">{name}</div><div class="value">{value}</div>'
-                    f'<div class="sub">{note}</div></div>' for name, (value, note) in
-                    zip(("Maximum specific growth rate", "Doubling time", "Maximum OD600"), key_figures(kin)))
-    excluded = ", ".join(f"S{s}" for s in fit["excluded_samples"]) if fit else ""
-    _, verdict_label, verdict_color, verdict_reason = verdict(findings)
-    verdict_color = t.status[verdict_color] if verdict_color else t.accent
-
+    """The whole page as a string. Nothing is written to disk."""
+    t, title = get_theme(theme), headline(record, kin)
+    corrections = webview.findings_list(findings) if len(findings) else ""
+    lines = "".join(f"<p>{text}</p>" for text in SIGN_HERE)
     return f"""<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="{POLICY}">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>FermentIQ Batch Review</title>
-<style>{_css(t)}</style>
+<title>Batch record review: {e(title[0])}</title>
+<style>
+{_fonts()}{_colors(t)}{STYLE}</style>
 </head>
 <body>
 <main>
 <header>
-  <h1>FermentIQ · Batch Record Review</h1>
-  <p class="meta">{escape(subtitle(record, kin))}</p>
-  <div class="meta-small"><span>Source: {escape(Path(record.source).name)}</span>
-    <span>Generated {datetime.now():%d %b %Y, %H:%M} · {escape(t.label)} theme</span></div>
+<p class="fq fq-brand"><b>{about.NAME}</b> <span>Batch record review</span></p>
+{webview.report_title(title, f"{Path(record.source).name}. Checked on {checked_on()}.")}
 </header>
-
-<section class="verdict" style="--verdict:{verdict_color}">
-  <span class="dot" style="background:{verdict_color}; width:14px; height:14px"></span>
-  <div><div class="label">{escape(verdict_label)}</div><div class="why">{escape(verdict_reason)}</div></div>
-</section>
-
+{webview.result_panel(findings, kin)}
+{corrections}
+{webview.questions(findings, kin["table"])}
 <section>
-  <div class="cards">
-    {cards}
-    <div class="card"><div class="label">Findings</div><ul class="counts">{count_items}</ul></div>
-  </div>
+{webview.observations(findings, kin)}
+{_charts(kin, t)}
 </section>
-
-<section>
-  <h2><span class="num">1</span>Data integrity findings</h2>
-  <p class="note">Every calculation and entry in the batch record was re-checked. Recorded values are shown
-    next to what they should be.</p>
-  {_findings_section(findings, t)}
-</section>
-
-<section>
-  <h2><span class="num">2</span>Growth kinetics</h2>
-  <p class="note">Time from clock time. OD600 uses the dilution-corrected value where a sample was diluted.
-    {('Excluded from fit: ' + excluded + ' (read near instrument limit).') if excluded else ''}</p>
-  {_charts(kin, t, [("growth_curve", "Growth curve"), ("specific_growth_rate", "Specific growth rate")])}
-  <h3>Key observations</h3>
-  {_list_items(interpretation(findings, kin), "ul")}
-  <h3>Sample data</h3>
-  {_sample_table(df)}
-</section>
-
-<section>
-  <h2><span class="num">3</span>Process and instruments</h2>
-  {_charts(kin, t, [("ph", "pH during the run"), ("pellet_vs_od", "Pellet weight vs OD600")])}
-</section>
-
-<section>
-  <h2><span class="num">4</span>Questions for review</h2>
-  {_list_items(questions_for_review(findings, df), "ol")}
-</section>
-
-<footer>{about.NAME} · {escape(about.TAGLINE.lower())}<br>
-  Built by {escape(about.AUTHOR)} · <a href="{about.GITHUB_URL}">GitHub</a> ·
-  <a href="{about.LINKEDIN_URL}">LinkedIn</a></footer>
+{webview.sample_table(kin["table"])}
+<footer class="fq">
+<div class="fq-sign">{lines}</div>
+<p class="fq-small">{about.NAME} is a biomanufacturing project by {e(about.AUTHOR)}: {_link(about.GITHUB_URL)} and
+{_link(about.LINKEDIN_URL)}. Look of this report: {e(t.label)}.</p>
+</footer>
 </main>
-<script>
-  // expand collapsed sections when printing so nothing is hidden on paper
-  window.addEventListener("beforeprint", () => document.querySelectorAll("details").forEach(d => d.open = true));
-</script>
 </body>
 </html>
 """
+
+
+def write_html_report(record, findings, kin, out_dir="data/private", rid=None, theme=None):
+    """For the command line: save the page as report.html in a folder of its own. Returns its path."""
+    report_dir = Path(out_dir) / "reports" / (rid or run_id(record))
+    report_dir.mkdir(parents=True, exist_ok=True)
+    path = report_dir / "report.html"
+    path.write_text(build_html_report(record, findings, kin, theme), encoding="utf-8")
+    return path

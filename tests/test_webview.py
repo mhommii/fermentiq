@@ -9,9 +9,10 @@ import pytest
 
 from fermentiq import webview
 from fermentiq.checks import CORRECTED, is_correction, run_checks
-from fermentiq.html_report import ISSUE_NAMES, SEVERITY_MEANINGS, run_title
+from fermentiq.guidance import ISSUE_NAMES
 from fermentiq.kinetics import analyze
 from fermentiq.parse_record import parse_record
+from fermentiq.report import SAMPLE_BASIS, SEVERITY_MEANINGS, checked_on, headline
 
 SAMPLE = Path(__file__).resolve().parents[1] / "samples" / "sample_batch_record.pdf"
 
@@ -44,9 +45,10 @@ def test_verdict_and_key_numbers(review):
 
 def test_title_reads_like_a_sentence(review):
     record, _, kin = review
-    shown = webview.report_title(run_title(record, kin), "run 7.pdf", 9, 362.4)
+    shown = webview.report_title(headline(record, kin), "run 7.pdf")
     assert "<i>E. coli</i>" in shown
-    assert text(shown).endswith("9 samples over 362 minutes. File: run 7.pdf")
+    assert text(shown) == ("Group A, 02 Oct 2026 E. coli in a BioFlo 120 Bioreactor, 9 samples over 362 minutes. "
+                           "File: run 7.pdf")
 
 
 def test_only_a_wrong_number_is_struck_through(review):
@@ -105,6 +107,19 @@ def test_tables_show_the_computed_values(review):
     assert [row[5] for row in shown] == pellets and "–" in pellets  # sample 2 has no possible weight
     shown = rows(webview.rates_table(rates))
     assert [row[1] for row in shown] == [f"{mu:.2f}".replace("-", "−") for mu in rates["mu_per_h"]]
+
+
+def test_the_sample_table_says_where_its_numbers_come_from(review):
+    assert f"Sample data {SAMPLE_BASIS} Sample Time (min)" in text(webview.sample_table(review[2]["table"]))
+
+
+def test_the_samples_and_pages_of_an_entry_never_break_over_two_lines(review):
+    narrow = re.findall(r"<span class='(?:who|page)'>(.*?)</span>", webview.findings_list(review[1]))
+    assert "S1–\u2060S6" in narrow and not any(re.search(r"–(?!\u2060)", cell) for cell in narrow)
+
+
+def test_the_time_of_a_check_names_its_time_zone():
+    assert re.fullmatch(r"\d\d [A-Z][a-z]{2} \d{4}, \d\d:\d\d\u00a0\S+", checked_on())
 
 
 def test_a_missing_reading_is_a_dash(review):

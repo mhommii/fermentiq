@@ -273,7 +273,7 @@ def test_a_run_past_midnight_changes_no_result(usual):
 def test_wording_when_the_numbers_go_the_other_way(usual):
     record = edited_record(("process", TAKEN, "ph_probe", "5.00"), ("process", 5, "rpm", "300"))
     found = {row[0]: row[3] for row in new_findings(record, usual)}
-    assert found == {"ph_offset": "probe lower by 0.21-1.65 (mean 0.68)", "setpoint_change": "250, 300"}
+    assert found == {"ph_offset": "probe lower by 0.21–1.65 (mean 0.68)", "setpoint_change": "250, 300"}
     both = edited_record(("process", 5, "ph_probe", "5.00"))
     assert [row[3] for row in new_findings(both, usual)] == ["probe up to 0.29 lower and 0.28 higher"]
 
@@ -352,4 +352,5 @@ def test_reports_show_the_new_finding():
     record = edited_record(("process", 4, "temp_c", ""))
     html = build_html_report(record, run_checks(record), analyze(record))
     assert "Does a logbook or an instrument file have the readings that are missing" in html
-    assert "Missing or unclear reading" in html and "blank</span><span class='arrow'>→</span><span class='expected'>the temperature" in html
+    assert "Missing or unclear reading" in html
+    assert "<span>blank</span> <span class='be'>should be</span> <span class=''>the temperature</span>" in html

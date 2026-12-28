@@ -12,7 +12,7 @@ about half a minute.
 [![The front page: a batch record with a wrong pellet weight struck through and the right one written beside it](docs/front-page.png)](https://fermentiq-batch-review.streamlit.app)
 
 Upload a BioFlo 120 batch record (PDF) and FermentIQ re-checks every calculation and entry the way a QA
-reviewer would, flags documentation gaps, works out the growth kinetics, and gives you a report in the theme
+reviewer would, flags documentation gaps, works out the growth kinetics, and gives you a report in the look
 and format you choose.
 
 Built by **Mohammad Hommam Ijaz** · [GitHub](https://github.com/mhommii) ·
@@ -44,16 +44,21 @@ Turning the same record into growth kinetics usually means retyping it into a sp
   grouped by severity, page or sample
 - The record itself, marked in blue pen like a reviewer's copy: wrong numbers struck through with the right ones beside
   them, other errors circled or underlined, and a note for each. It also shows how every entry was read
-- Questions to settle with the team, charts that show a sample's values when you point at it, and the full report
+- Questions to settle with the team, charts that show a sample's values when you point at it, and the report
 - Several records at once: a list shows the result of each, so you know which one to open first
 
-![The review of the sample record: verdict, growth rate, and wrong pellet weights with the right ones beside them](docs/review-page.png)
+![The review of the sample record: the verdict, the growth rate, and a page of the record with a wrong pellet weight struck through, other errors circled or underlined, and a numbered note for each](docs/review-page.png)
 
 **Reports**
-- Five themes: Classic, Dark, Print (black & white), Lab / clinical, Modern tech. Each restyles both the
-  page and the charts, and all chart palettes are checked for colorblind safety.
-- Downloads: HTML report, PDF report, Excel workbook (summary, findings, samples, raw tables, settings),
-  and chart images
+- A report as a PDF or a web page: the result and what to correct first on top, each problem and its fix said once,
+  every entry with its page and a box to tick, then the questions, the charts, the data, and lines to sign
+- An Excel workbook: the findings as a list to work through, with columns for who corrected them and when, and all the
+  data, ready to filter and print
+- The charts as images
+- Five looks: Classic, Dark, Print (black & white), Lab / clinical, Modern tech. Each changes the text and the charts,
+  and all chart colors are checked for colorblind safety
+
+![Two pages of the PDF report: the findings with a box to tick for each entry, and the questions and charts](docs/report.png)
 
 **Adjustable settings:** organism, Gram type, pellet culture volume, temperature setpoint and tolerance,
 OD dilution limits and pH tolerance.
@@ -67,7 +72,7 @@ streamlit run app.py            # or double-click "Start FermentIQ App.bat"
 ```
 In the browser, click **Try the sample record** or upload your own batch record.
 
-**Command line** (one report folder per PDF, with HTML, PDF, Excel and chart images):
+**Command line** (one folder per record, with the web page, the PDF, the Excel workbook and the chart images):
 ```bash
 python -m fermentiq                          # every PDF in data/private/raw/
 python -m fermentiq "record.pdf" --theme lab
@@ -92,14 +97,19 @@ fermentiq/webview.py           the app's own HTML pieces and their styles
 fermentiq/markup.py            the record with its findings marked on it, page by page
 fermentiq/live_charts.py       the four charts on the review page, drawn by the browser
 fermentiq/hero.py              the landing page's 3D picture, drawn from the sample's real results
+fermentiq/safe_parse.py        reads an uploaded PDF in a process of its own, with a time limit
 fermentiq/parse_record.py      PDF -> structured tables (keeps raw text for GDP checks)
 fermentiq/checks.py            data-integrity and GDP checks -> findings
+fermentiq/guidance.py          the name of each finding and how to fix it
 fermentiq/kinetics.py          μmax, doubling time, logistic fit, phases
 fermentiq/settings.py          adjustable analysis settings
-fermentiq/style.py             report themes
-fermentiq/charts.py            the same four charts as images for the reports, drawn in any theme
-fermentiq/html_report.py       themed HTML report
-fermentiq/exports.py           PDF, Excel and chart-image downloads
+fermentiq/report.py            the words the page and all reports share: verdict, key figures, questions, observations
+fermentiq/style.py             the five looks of a report
+fermentiq/charts.py            the same four charts as images for the reports, drawn in any look
+fermentiq/pdf_report.py        the report as a PDF
+fermentiq/html_report.py       the report as one web page that needs nothing else
+fermentiq/exports.py           the Excel workbook and the chart images
+fermentiq/fonts/               Fira Sans for the PDF and the charts (open licence)
 static/                        the only public folder: the fonts, the FermentIQ name and a copy of the sample
 scripts/make_public_sample.py  anonymized sample from a private record (dev only)
 tests/                         public tests on the anonymized sample

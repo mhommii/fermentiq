@@ -21,10 +21,10 @@ from fermentiq.__main__ import process
 from fermentiq.charts import ALL_CHARTS, charts_for
 from fermentiq.checks import run_checks
 from fermentiq.exports import build_chart_zip, build_excel, build_pdf
-from fermentiq.html_report import build_html_report, run_title, subtitle
+from fermentiq.html_report import build_html_report
 from fermentiq.kinetics import analyze, growth_table, in_order
-from fermentiq.report import (interpretation, key_figures, ph_comparison, questions_for_review, run_id, run_minutes,
-                              run_size, sample_note)
+from fermentiq.report import (headline, interpretation, key_figures, ph_comparison, questions_for_review, run_id,
+                              run_size, run_title, sample_note)
 
 TAKEN = range(1, 10)  # the samples that are filled in
 HOURS = np.array([0, 47, 98, 144, 191, 241, 288, 333, 362]) / 60  # when they were taken
@@ -366,7 +366,7 @@ def test_the_highest_reading_is_not_called_growing_after_a_fall():
 
 
 def text_of(html):
-    html = re.sub(r"<style>.*?</style>|data:image/png;base64,[^\"]*", " ", html, flags=re.DOTALL)
+    html = re.sub(r"<style>.*?</style>|data:image/png;base64,[^']*", " ", html, flags=re.DOTALL)
     html = html.replace("<span class='fq-wide'>", "")  # the rest of a word group, which a phone leaves out
     return " ".join(unescape(re.sub(r"<[^>]+>", " ", html)).split())
 
@@ -374,7 +374,7 @@ def text_of(html):
 def page(record, findings, kin):
     """All the page says about a record, without the charts."""
     df = kin["table"]
-    return text_of(webview.report_title(run_title(record, kin), "x.pdf", len(df), run_minutes(df))
+    return text_of(webview.report_title(headline(record, kin), "x.pdf")
                    + webview.result_panel(findings, kin) + webview.findings_list(findings)
                    + webview.questions(findings, df) + webview.observations(findings, kin) + webview.sample_table(df)
                    + webview.rates_table(kin["rates"]) + ph_comparison(df))
@@ -457,14 +457,11 @@ def test_a_chart_needs_numbers(name, charts):
 
 
 def test_the_length_of_a_run():
-    assert run_size(review("sample")[2]["table"]) == "9 samples · 362 min run"
+    assert run_size(review("sample")[2]["table"]) == "9 samples over 362 minutes"
     assert run_size(review("one sample")[2]["table"]) == "1 sample"
     assert run_size(review("last time blank")[2]["table"]) == "9 samples"  # it was longer than 333 minutes
     record, _, kin = review("last time blank")
-    title = webview.report_title(run_title(record, kin), "x.pdf", 9, run_minutes(kin["table"]))
-    assert "9 samples. File: x.pdf" in title
-
-
+    assert "Bioreactor, 9 samples. File: x.pdf" in webview.report_title(headline(record, kin), "x.pdf")
     assert "Bioreactor, 1 sample. File:" in page(*review("one sample"))
 
 
@@ -478,13 +475,22 @@ def test_the_run_date_comes_from_any_page_that_has_one():
 
 def test_the_title_leaves_out_what_the_record_does_not_say():
     record, _, kin = review("sample")
-    assert subtitle(record, kin) == "E. coli growth in BioFlo 120 BIOREACTOR · Group A · 02 Oct 2026 · 9 samples · 362 min run"
-    assert subtitle(*review("only pellets")[::2]) == "E. coli growth in BioFlo 120 BIOREACTOR · Group A · 9 samples"
+    assert "".join(headline(record, kin)[1:]) == "E. coli in a BioFlo 120 Bioreactor, 9 samples over 362 minutes."
+    assert headline(*review("only pellets")[::2]) == ("Group A", "E. coli", " in a BioFlo 120 Bioreactor, 9 samples.")
     bare = edited_record(*CASES["only pellets"])
     bare.header.update(equipment="", group_id="")
-    assert subtitle(bare, kin) == "E. coli growth · 9 samples · 362 min run"
-    shown = webview.report_title(run_title(bare, kin), "x.pdf", 9, run_minutes(kin["table"]))
-    assert text_of(shown) == "Batch record E. coli , 9 samples over 362 minutes. File: x.pdf"
+    assert headline(bare, kin) == ("Batch record", "E. coli", ", 9 samples over 362 minutes.")
+    bare.header["organism"] = ""
+    assert headline(bare, kin) == ("Batch record", "", "Run, 9 samples over 362 minutes.")
+
+
+@pytest.mark.parametrize("organism, species", [("E. coli K-12", "E. coli"), ("Escherichia coli", "Escherichia coli"),
+                                               ("CHO cells", ""), ("yeast", "")])
+def test_only_the_name_of_a_species_is_in_italics(organism, species):
+    record = edited_record()
+    record.header["organism"] = organism
+    _, slanted, rest = headline(record, review("sample")[2])
+    assert slanted == species and (slanted + rest).startswith(f"{organism} in a BioFlo")
 
 
 def test_the_command_line_gives_the_reason(tmp_path):

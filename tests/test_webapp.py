@@ -2,11 +2,14 @@
 
 import re
 import sys
+from base64 import b64encode
 from copy import deepcopy
+from hashlib import sha256
 from html import escape
 from pathlib import Path
 
 import pytest
+import streamlit
 from fpdf import FPDF
 from streamlit.testing.v1 import AppTest
 
@@ -14,9 +17,11 @@ from fermentiq import webview
 from fermentiq.about import GITHUB_URL, LINKEDIN_URL
 from fermentiq.checks import run_checks
 from fermentiq.exports import build_excel, build_pdf
-from fermentiq.html_report import ISSUE_NAMES, SEVERITY_LABELS, SEVERITY_MEANINGS, build_html_report
+from fermentiq.guidance import ISSUE_NAMES
+from fermentiq.html_report import TELLS_ITS_HEIGHT, build_html_report
 from fermentiq.kinetics import analyze
 from fermentiq.parse_record import parse_record
+from fermentiq.report import SEVERITY_LABELS, SEVERITY_MEANINGS
 
 from edited_record import edited_pdf, edited_record
 from test_growth_that_holds_up import CASES
@@ -156,14 +161,26 @@ def test_a_new_limit_changes_the_findings_at_once(app, record):
     assert app.pills(key="severities").options == ["Critical 4", "Major 9", "Minor 12"]
 
 
+def test_the_report_may_tell_the_app_how_high_it_is():
+    """Its policy lets one script run, the one Streamlit adds to a page in a frame. Without it the report is a slit.
+
+    If this fails after an update of Streamlit: put the new checksum in html_report.py and look at the Report tab.
+    """
+    code = next(Path(streamlit.__file__).parent.glob("static/static/js/IFrame.*.js")).read_text()
+    script = re.search(r"`<script>(.*?)<\\/script>`", code, re.DOTALL)[1]
+    message = re.search(r"\b\w+=`(streamlit:iframe:\w+)`", code)[1]
+    script = re.sub(r"\$\{\w+\}", message, script)
+    assert TELLS_ITS_HEIGHT == f"sha256-{b64encode(sha256(script.encode()).digest()).decode()}"
+
+
 def test_only_the_latest_review_and_report_are_kept(app, record):
-    # each report is about 300 KB, so trying every look and limit must not pile them up in the server's memory
+    # each report is about 500 KB, so trying every look and limit must not pile them up in the server's memory
     open_sample(app, record)
     app.selectbox(key="theme").set_value("lab").run()
     app.number_input(key="set_od_warning_level").set_value(0.98).run()
     assert len(app.session_state["analyses"]) == len(app.session_state["reports"]) == 1
     _, report = app.session_state["reports"]["sample"]
-    assert "Lab / clinical theme" in report
+    assert "Look of this report: Lab / clinical." in report
 
 
 def test_filters_choose_what_is_listed(app, record):
@@ -256,8 +273,8 @@ def test_the_findings_are_shown_whatever_the_growth_results_are(app, name, figur
 
 
 @pytest.mark.parametrize("name, hollow", [
-    ("sample", "Hollow dots were read too close to the instrument's limit, so they are left out."),
-    ("never diluted", "Hollow dots were read too close to the instrument's limit and are probably too low."),
+    ("sample", "Hollow dots (S5–S6) are too close to the instrument's limit to be used."),
+    ("never diluted", "Hollow dots (S5–S9) are too close to the instrument's limit and probably too low."),
     ("flat", "")])
 def test_hollow_dots_are_explained(app, name, hollow):
     open_sample(app, edited_record(*CASES[name]))

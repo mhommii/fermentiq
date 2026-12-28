@@ -1,7 +1,7 @@
 """The app's own HTML pieces: verdict, findings list, tables and the index of checks, with their styles.
 
-Every function returns a string for st.html. Text that can come from a PDF goes through e() (html.escape).
-Two looks carry meaning on every page:
+The page shows them with st.html, and the web report is made of the same ones. Every function returns a string. Text
+that can come from a PDF goes through e() (html.escape). Two looks carry meaning on every page:
   * paper: words and numbers that are written in the batch record, in a typed serif on a light background. A wrong
     number is struck through with one line and stays readable, the way a paper record is corrected.
   * plain text on the dark page: what FermentIQ worked out.
@@ -9,18 +9,12 @@ Two looks carry meaning on every page:
 
 import re
 from html import escape
-from math import isnan
 
 from .checks import CHECK_TABLES, is_correction
-from .guidance import how_to_fix
-from .html_report import ISSUE_NAMES, SEVERITY_LABELS, SEVERITY_MEANINGS
-from .report import interpretation, key_figures, number, questions_for_review, sample_note, samples_text, verdict
-
-# Checks whose "recorded" text is copied from the record. The others describe what was found ("nothing selected").
-QUOTED = {"missing_reading", "pellet_calc", "pellet_negative", "copied_value", "gram_inconsistent",
-          "od_not_diluted", "od_near_saturation", "od_corrected_missing", "od_corrected_calc", "od_corrected_na",
-          "time_vs_clock", "temp_deviation", "initials_missing", "self_verified", "initials_unknown", "date_format",
-          "units_in_value", "inconsistent_terms"}
+from .guidance import ISSUE_NAMES, how_to_fix
+from .report import (KEY_FIGURES, QUOTED, SAMPLE_BASIS, SAMPLE_COLUMNS, SEVERITY_LABELS, SEVERITY_MEANINGS,
+                     interpretation, key_figures, number, pages, questions_for_review, sample_rows, sample_short,
+                     verdict)
 
 # The only script the page runs itself; it holds nothing from a record. Streamlit Cloud shows the app inside a page of
 # its own, and both of them note every change of address in the browser's history. One press of Back would only
@@ -36,10 +30,105 @@ if (window.parent !== window && !window.backButtonReady) {
 }
 </script>"""
 
-STYLE = """<style>
-:root { --fq-paper: #f4f3ef; --fq-paper-ink: #1b2430; --fq-pen: #2456d6; --fq-mint: #3ee6b0; --fq-ink: #e6edf5;
-  --fq-ink2: #a9b6c6; --fq-line: #22304a; }
+# What the page and the web report share. Each of them sets its own colors.
+PIECES = """/* shared */
+.fq { color: var(--fq-ink); font-size: 1rem; line-height: 1.5; }
+.fq h1, .fq h2, .fq h3, .fq p, .fq ul, .fq ol, .fq dl, .fq dd { margin: 0; padding: 0; }
+.fq h2 { font-size: 1.375rem; font-weight: 500; line-height: 1.25; }
+.fq h3 { font-size: 1.0625rem; font-weight: 500; line-height: 1.4; }
+.fq a { color: var(--fq-accent); }
+.fq-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* severity has a shape as well as a color: critical diamond, major disc, minor ring */
+.fq-mark { display: inline-block; width: .625rem; height: .625rem; flex: none; border-radius: 50%;
+  background: var(--fq-accent); }
+.fq-mark.critical { background: var(--fq-critical); border-radius: 1px; transform: rotate(45deg); }
+.fq-mark.major { background: var(--fq-major); }
+.fq-mark.minor { background: none; border: 2px solid var(--fq-minor); }
+.fq-paper { display: inline-block; background: var(--fq-paper); color: var(--fq-paper-ink); padding: 0 .45em;
+  border-radius: 2px; font-family: "Times New Roman", "Liberation Serif", Tinos, serif; font-size: 1.0625rem;
+  line-height: 1.5; overflow-wrap: anywhere; }
+.fq-struck { text-decoration: line-through 1.5px var(--fq-pen); }
+.fq span:has(+ .be) { margin-right: .4em; }
+.fq .be { color: var(--fq-ink2); margin-right: .25em; }
+.fq .right { color: var(--fq-accent); font-weight: 500; }
+.fq-struck, .fq .be, .fq .right { white-space: nowrap; }  /* a number stays beside its unit */
 
+/* top of a review */
+.fq-title h1 { font-size: 2.25rem; font-weight: 700; line-height: 1.15; letter-spacing: -0.01em; }
+.fq-title p { color: var(--fq-ink2); margin-top: .3rem; overflow-wrap: anywhere; }
+.fq-result { display: grid; grid-template-columns: 5fr 6fr; gap: 2.5rem; align-items: end; padding: .5rem 0 1.5rem; }
+.fq h2.fq-call { font-size: 1.875rem; font-weight: 700; display: flex; align-items: center; gap: .8rem; }
+.fq-call .fq-mark { width: 1rem; height: 1rem; }
+.fq-call .fq-mark.critical { margin: 0 .1rem 0 .2rem; }
+.fq-result p { color: var(--fq-ink2); margin-top: .4rem; max-width: 32em; }
+/* names, values and notes share three rows, so the values stay level when a name needs two lines */
+.fq-figures { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 1.5rem; }
+.fq-figures > div { display: grid; grid-row: span 3; grid-template-rows: subgrid; }
+.fq-figures dt { align-self: end; }
+.fq-figures dt, .fq-figures .note { color: var(--fq-ink2); font-size: .9375rem; font-weight: 400; }
+.fq-figures .value { font-size: 1.875rem; font-weight: 500; line-height: 1.25; white-space: nowrap; }
+
+/* findings: entries on the left, the reason and the fix on the right */
+.fq-group + .fq-group { margin-top: 2.5rem; }
+.fq-group > header { display: flex; align-items: baseline; gap: .6rem; padding-bottom: .6rem; }
+.fq-group > header span:last-child { color: var(--fq-ink2); }
+.fq-issue { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem 3rem; border-top: 1px solid var(--fq-line);
+  padding: 1rem 0 1.1rem; }
+.fq-issue h3 span { color: var(--fq-ink2); font-weight: 400; font-size: .9375rem; margin-left: .6rem; }
+.fq-issue h3 .fq-mark { margin: 0 .45rem 0 0; }
+.fq-entries { list-style: none; }
+.fq-entries li { display: grid; grid-template-columns: 4.5rem 6rem minmax(0, 1fr); margin: 0; padding: .4rem 0 0;
+  font-size: 1rem; }
+.fq-entries .who { font-weight: 500; overflow-wrap: anywhere; }
+.fq-entries .page, .fq-entries .why, .fq-advice .why { color: var(--fq-ink2); }
+.fq-entries .why { display: block; margin-top: .1rem; }
+.fq-entries .values, .fq-advice { overflow-wrap: anywhere; }
+.fq-advice p + p { margin-top: .4rem; }
+.fq-advice b { font-weight: 500; color: var(--fq-accent); }
+
+/* lists and number tables */
+.fq-list { max-width: 44em; }
+.fq h2 + ul, .fq h2 + ol, .fq h2 + .fq-scroll, .fq-key + .fq-scroll { margin-top: .75rem; }
+.fq .fq-list li { margin: 0 0 .7em 1.25em; padding-left: .25em; font-size: 1rem; }
+.fq-scroll { overflow-x: auto; position: relative; }  /* so that text for screen readers scrolls with it */
+.fq table { border-collapse: collapse; width: 100%; margin: 0; border: 0; font-variant-numeric: tabular-nums;
+  font-size: 1rem; }
+.fq th, .fq td { border: 0; text-align: left; font-weight: 400; white-space: nowrap; }
+.fq th { color: var(--fq-ink2); font-size: .9375rem; padding: 0 1.25rem .4rem 0; }
+.fq td { border-top: 1px solid var(--fq-line); padding: .4rem 1.25rem .4rem 0; }
+.fq .r { text-align: right; }
+.fq td:last-child { color: var(--fq-ink2); }
+.fq td:last-child, .fq th:last-child { width: 34%; padding-right: 0; }
+.fq-key { color: var(--fq-ink2); margin-top: .35rem !important; }
+
+@media (min-width: 641px) { .fq td:last-child { white-space: normal; } }  /* narrower, the table is swiped sideways */
+@media (max-width: 900px) {
+  .fq-result { grid-template-columns: 1fr; gap: 1.25rem; }
+  .fq-issue { grid-template-columns: 1fr; }
+}
+@media (max-width: 640px) {
+  .fq-title h1 { font-size: 1.75rem; }
+  .fq-title p, .fq-result p { font-size: .9375rem; line-height: 1.4; }
+  .fq-result { padding: 0 0 .25rem; }
+  .fq h2.fq-call { font-size: 1.5rem; }
+  .fq-wide { display: none; }
+  .fq-figures { column-gap: .9rem; }
+  .fq-figures .value { font-size: 1.375rem; }
+  .fq-figures dt, .fq-figures .note { font-size: .875rem; line-height: 1.35; }
+  .fq-entries li { grid-template-columns: 4.5rem minmax(0, 1fr); }
+  .fq-entries .values { grid-column: 1 / -1; margin-top: .15rem; }
+}
+@media print {
+  .fq-mark, .fq-paper { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  .fq-issue, .fq-entries li, .fq tr { break-inside: avoid; }
+  .fq h2, .fq-group > header { break-after: avoid; }
+}
+"""
+
+STYLE = """<style>
+:root { --fq-paper: #f4f3ef; --fq-paper-ink: #1b2430; --fq-pen: #2456d6; --fq-accent: #3ee6b0; --fq-ink: #e6edf5;
+  --fq-ink2: #a9b6c6; --fq-line: #22304a; --fq-critical: #d03b3b; --fq-major: #ec835a; --fq-minor: #fab219; }
+""" + PIECES + """
 /* page frame */
 [data-testid="stMainBlockContainer"] { max-width: 1240px; margin-inline: auto; padding-bottom: 3rem; }
 @media (min-width: 641px) {
@@ -64,28 +153,6 @@ button[kind="primary"], button[kind="primary"] p, button[kind="primary"] span { 
 @media (max-height: 480px) { [data-testid="stTabs"] [role="tablist"] { position: static; } }  /* a phone on its side */
 [data-testid="stPopoverBody"] { width: 22rem; max-width: calc(100vw - 2rem); }  /* stays inside the page's edge */
 
-/* shared */
-.fq { color: var(--fq-ink); font-size: 1rem; line-height: 1.5; }
-.fq h1, .fq h2, .fq h3, .fq p, .fq ul, .fq ol, .fq dl, .fq dd { margin: 0; padding: 0; }
-.fq h2 { font-size: 1.375rem; font-weight: 500; line-height: 1.25; }
-.fq h3 { font-size: 1.0625rem; font-weight: 500; line-height: 1.4; }
-.fq a { color: var(--fq-mint); }
-.fq-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-/* severity has a shape as well as a color: critical diamond, major disc, minor ring */
-.fq-mark { display: inline-block; width: .625rem; height: .625rem; flex: none; border-radius: 50%;
-  background: var(--fq-mint); }
-.fq-mark.critical { background: #d03b3b; border-radius: 1px; transform: rotate(45deg); }
-.fq-mark.major { background: #ec835a; }
-.fq-mark.minor { background: none; border: 2px solid #fab219; }
-.fq-paper { display: inline-block; background: var(--fq-paper); color: var(--fq-paper-ink); padding: 0 .45em;
-  border-radius: 2px; font-family: "Times New Roman", "Liberation Serif", Tinos, serif; font-size: 1.0625rem;
-  line-height: 1.5; overflow-wrap: anywhere; }
-.fq-struck { text-decoration: line-through 1.5px var(--fq-pen); }
-.fq span:has(+ .be) { margin-right: .4em; }
-.fq .be { color: var(--fq-ink2); margin-right: .25em; }
-.fq .right { color: var(--fq-mint); font-weight: 500; }
-.fq-struck, .fq .be, .fq .right { white-space: nowrap; }  /* a number stays beside its unit */
-
 /* several files: one line each, with the result beside the name */
 .st-key-which_record { padding-bottom: 1rem; }
 .st-key-which_record [role="radiogroup"] { width: 100%; flex-wrap: nowrap; align-items: stretch; gap: 0;
@@ -100,61 +167,14 @@ button[kind="primary"], button[kind="primary"] p, button[kind="primary"] span { 
 .st-key-which_record [data-testid="stRadioCaption"] p { color: var(--fq-ink2); }
 .st-key-which_record [data-testid="stRadioCaption"] strong { color: var(--fq-ink); font-weight: 500; }
 
-/* top of a review */
+/* a review */
 .st-key-review_top > :first-child { flex: 1 1 20rem; min-width: 0; }
-.fq-title h1 { font-size: 2.25rem; font-weight: 700; line-height: 1.15; letter-spacing: -0.01em; }
-.fq-title p { color: var(--fq-ink2); margin-top: .3rem; overflow-wrap: anywhere; }
-.fq-result { display: grid; grid-template-columns: 5fr 6fr; gap: 2.5rem; align-items: end; padding: .5rem 0 1.5rem; }
-.fq h2.fq-call { font-size: 1.875rem; font-weight: 700; display: flex; align-items: center; gap: .8rem; }
-.fq-call .fq-mark { width: 1rem; height: 1rem; }
-.fq-call .fq-mark.critical { margin: 0 .1rem 0 .2rem; }
-.fq-result p { color: var(--fq-ink2); margin-top: .4rem; max-width: 32em; }
-/* names, values and notes share three rows, so the values stay level when a name needs two lines */
-.fq-figures { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 1.5rem; }
-.fq-figures > div { display: grid; grid-row: span 3; grid-template-rows: subgrid; }
-.fq-figures dt { align-self: end; }
-.fq-figures dt, .fq-figures .note { color: var(--fq-ink2); font-size: .9375rem; font-weight: 400; }
-.fq-figures .value { font-size: 1.875rem; font-weight: 500; line-height: 1.25; white-space: nowrap; }
-
-/* findings: entries on the left, the reason and the fix on the right */
-.fq-group + .fq-group { margin-top: 2.5rem; }
-.fq-group > header { display: flex; align-items: baseline; gap: .6rem; padding-bottom: .6rem; }
-.fq-group > header span:last-child { color: var(--fq-ink2); }
-.fq-issue { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem 3rem; border-top: 1px solid var(--fq-line);
-  padding: 1rem 0 1.1rem; }
-.fq-issue h3 span { color: var(--fq-ink2); font-weight: 400; font-size: .9375rem; margin-left: .6rem; }
-.fq-issue h3 .fq-mark { margin: 0 .45rem 0 0; }
-.fq-entries { list-style: none; }
-.fq-entries li { display: grid; grid-template-columns: 4rem 6.25rem minmax(0, 1fr); margin: 0; padding: .4rem 0 0;
-  font-size: 1rem; }
-.fq-entries .who { font-weight: 500; overflow-wrap: anywhere; }
-.fq-entries .page, .fq-entries .why, .fq-advice .why { color: var(--fq-ink2); }
-.fq-entries .why { display: block; margin-top: .1rem; }
-.fq-entries .values, .fq-advice { overflow-wrap: anywhere; }
-.fq-advice p + p { margin-top: .4rem; }
-.fq-advice b { font-weight: 500; color: var(--fq-mint); }
-
 /* the charts stand side by side, so their texts take the same room: more lines on a narrower page */
 @media (min-width: 641px) { .fq-chart { min-height: 5.6rem; } }
 @media (min-width: 641px) and (max-width: 1020px) { .fq-chart { min-height: 6.8rem; } }
 @media (min-width: 641px) and (max-width: 830px) { .fq-chart { min-height: 8.6rem; } }
 
-/* lists and number tables */
-.fq-list { max-width: 44em; }
-.fq h2 + ul, .fq h2 + ol, .fq h2 + .fq-scroll { margin-top: .75rem; }
-.fq .fq-list li { margin: 0 0 .7em 1.25em; padding-left: .25em; font-size: 1rem; }
-.fq-scroll { overflow-x: auto; position: relative; }  /* so that text for screen readers scrolls with it */
-.fq table { border-collapse: collapse; width: 100%; margin: 0; border: 0; font-variant-numeric: tabular-nums;
-  font-size: 1rem; }
-.fq th, .fq td { border: 0; text-align: left; font-weight: 400; white-space: nowrap; }
-.fq th { color: var(--fq-ink2); font-size: .9375rem; padding: 0 1.25rem .4rem 0; }
-.fq td { border-top: 1px solid var(--fq-line); padding: .4rem 1.25rem .4rem 0; }
-.fq .r { text-align: right; }
-.fq td:last-child { color: var(--fq-ink2); }
-.fq td:last-child, .fq th:last-child { width: 34%; padding-right: 0; }
-
 /* rest of the landing page */
-.fq-key { color: var(--fq-ink2); margin-top: .35rem !important; }
 .fq-legend { list-style: none; display: flex; flex-wrap: wrap; gap: .1rem 1.75rem; }
 .fq-legend li { margin: 0; font-size: 1rem; }
 .fq-legend .fq-mark { margin-right: .5em; }
@@ -169,47 +189,30 @@ button[kind="primary"], button[kind="primary"] p, button[kind="primary"] span { 
 .fq-two p { color: var(--fq-ink2); margin-top: .4rem; max-width: 36em; }
 .fq-foot { border-top: 1px solid var(--fq-line); padding-top: 1.25rem; color: var(--fq-ink2); }
 
-@media (max-width: 900px) {
-  .fq-result { grid-template-columns: 1fr; gap: 1.25rem; }
-  .fq-checks { grid-template-columns: 1fr 1fr; }
-  .fq-issue { grid-template-columns: 1fr; }
-}
+@media (max-width: 900px) { .fq-checks { grid-template-columns: 1fr 1fr; } }
 @media (max-width: 640px) {
   /* a review: what needs attention shows on the first screen */
-  .fq-title h1 { font-size: 1.75rem; }
-  .fq-title p, .fq-result p { font-size: .9375rem; line-height: 1.4; }
   [data-testid="stTabs"] [role="tablist"] { gap: .5rem; }  /* so that all of them fit */
   .st-key-actions { gap: .5rem; }  /* three buttons in one row: two of them do without their picture */
   .st-key-actions button { padding-inline: .7rem; }
   .st-key-actions button[kind="secondary"] [data-has-shortcut] > span:first-child { display: none; }
-  .fq-result { padding: 0 0 .25rem; }
-  .fq h2.fq-call { font-size: 1.5rem; }
-  .fq-wide { display: none; }
   [data-testid="stTabs"] [role="tabpanel"] { min-height: calc(100dvh - 19rem); }  /* the footer is higher here */
   .st-key-which_record { padding-bottom: 0; }
   .st-key-which_record [role="radiogroup"] { max-height: 18rem; }
   .st-key-which_record [role="radiogroup"] > div { grid-template-columns: minmax(0, 1fr); }
   .st-key-which_record [data-testid="stRadioCaption"] { padding-left: 1.5rem; }
-  .fq-figures { column-gap: .9rem; }
-  .fq-figures .value { font-size: 1.375rem; }
-  .fq-figures dt, .fq-figures .note { font-size: .875rem; line-height: 1.35; }
   .st-key-picture { margin-top: -2rem; min-height: 540px; }
-  .fq-entries li { grid-template-columns: 4rem minmax(0, 1fr); }
-  .fq-entries .values { grid-column: 1 / -1; margin-top: .15rem; }
   .fq-checks, .fq-two { grid-template-columns: 1fr; }
 }
 
 /* on paper: dark on white, without what can only be pressed */
 @media print {
-  :root { --fq-paper: #efeee8; --fq-mint: #0b6b4f; --fq-ink: #111; --fq-ink2: #444; --fq-line: #bbb; }
+  :root { --fq-paper: #efeee8; --fq-accent: #0b6b4f; --fq-ink: #111; --fq-ink2: #444; --fq-line: #bbb; }
   html, body, .stApp, [data-testid="stTabs"] [role="tablist"] { background: #fff !important; color: #111 !important; }
   [data-testid="stHeader"], .st-key-actions, .st-key-filters, .st-key-picture, [role="tablist"],
     [data-testid="stFileUploader"], .st-key-try_sample, .st-key-submit { display: none !important; }
-  .fq-mark, .fq-paper, .stVegaLiteChart { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
-  .stVegaLiteChart { background: #0b1120; }
+  .stVegaLiteChart { background: #0b1120; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
   [data-testid="stTabs"] [role="tabpanel"], .fq-chart { min-height: 0; }
-  .fq-issue, .fq-entries li, .fq tr { break-inside: avoid; }
-  .fq h2, .fq-group > header { break-after: avoid; }
 }
 </style>"""
 
@@ -222,35 +225,13 @@ def mark(severity):
     return f"<span class='fq-mark {e(severity or '')}'></span>"
 
 
-def sample_short(sample):
-    """'1, 2, 3, 5' -> 'S1–S3, S5'; run-wide findings -> 'Run', the first page -> 'Record'."""
-    text = str(sample)
-    if not re.fullmatch(r"\d+(, \d+)*", text):
-        return {"all": "Run", "-": "Record"}.get(text, text)
-    return samples_text(text.split(", "))
-
-
-def pages(text):
-    text = str(text)
-    return f"page{'' if text.isdigit() else 's'} {text}"
-
-
 # ---------- top of a review ----------
 
-def species(name):
-    """The species in italics, the way biologists write it: 'E. coli K-12' -> <i>E. coli</i> K-12."""
-    match = re.match(r"([A-Z](?:\.|[a-z]+) [a-z]+)(.*)", name, re.S)
-    return f"<i>{e(match[1])}</i>{e(match[2])}" if match else e(name)
-
-
-def report_title(title, file_name, samples, minutes):
-    """title: (organism, equipment, group, run date), from html_report.run_title. minutes: NaN if not known."""
-    organism, equipment, group, run_date = title
-    equipment = " ".join(w.capitalize() if w.isupper() and len(w) > 4 else w for w in equipment.split())
-    heading = ", ".join(part for part in (group, run_date) if part) or "Batch record"
-    size = f"{samples} sample{'s' * (samples != 1)}" + ("" if isnan(minutes) else f" over {minutes:.0f} minutes")
-    run = species(organism) + (f" in a {e(equipment)}" if equipment else "")
-    return f"<div class='fq fq-title'><h1>{e(heading)}</h1><p>{run}, {size}. File: {e(file_name)}</p></div>"
+def report_title(headline, file_name):
+    """headline: the title and the sentence about the run, from report.headline."""
+    title, species, run = headline
+    return (f"<div class='fq fq-title'><h1>{e(title)}</h1>"
+            f"<p><i>{e(species)}</i>{e(run)} File: {e(file_name)}</p></div>")
 
 
 def problem_title(file_name):
@@ -260,11 +241,11 @@ def problem_title(file_name):
 def result_panel(findings, kin):
     """The overall verdict and the three key numbers."""
     _, label, severity, reason = verdict(findings)
-    names = ("Growth rate, μmax", "Doubling time", "Maximum OD600")
     # on a phone each name and note gets one line, so ", μmax" and ", R² 0.991" are left out there
     short = lambda text: re.sub("(, (?:μmax|R² .*))$", r"<span class='fq-wide'>\1</span>", text)
     cells = "".join(f"<div><dt>{short(name)}</dt><dd class='value'>{value}</dd>"
-                    f"<dd class='note'>{short(note)}</dd></div>" for name, (value, note) in zip(names, key_figures(kin)))
+                    f"<dd class='note'>{short(note)}</dd></div>" for name, (value, note) in
+                    zip(KEY_FIGURES, key_figures(kin)))
     return (f"<section class='fq fq-result'><div><h2 class='fq-call'>{mark(severity)}{e(label)}</h2>"
             f"<p>{e(reason)}</p></div><dl class='fq-figures'>{cells}</dl></section>")
 
@@ -287,8 +268,9 @@ def recorded_and_expected(row):
 def _entry(row, why):
     """Where a finding is, what the record says and what it should be. why: also give the reason."""
     reason = f"<span class='why'>{e(row['message'])}</span>" if why else ""
-    return (f"<li><span class='who'>{e(sample_short(row['sample']))}</span> "
-            f"<span class='page'>{e(pages(row['page']))}</span> "
+    whole = lambda text: e(text).replace("–", "–\u2060")  # an invisible character keeps '6–7' on one line
+    return (f"<li><span class='who'>{whole(sample_short(row['sample']))}</span> "
+            f"<span class='page'>{whole(pages(row['page']))}</span> "
             f"<span class='values'>{recorded_and_expected(row)}{reason}</span></li>")
 
 
@@ -330,9 +312,8 @@ def findings_list(shown, group_by="Severity"):
 # ---------- lists and tables ----------
 
 def _items(lines):
-    """'- item' or '1. item' lines from report.py as list items (same split as the full report)."""
-    items = (line.lstrip("-0123456789. ").strip() for line in lines.splitlines())
-    return "".join(f"<li>{e(item)}</li>" for item in items if item)
+    """'- item' or '1. item' lines as the items of a list."""
+    return "".join("<li>" + e(re.sub(r"^(-|\d+\.) ", "", line)) + "</li>" for line in lines.splitlines())
 
 
 def questions(findings, df):
@@ -347,24 +328,20 @@ def observations(findings, kin):
             f"<ul class='fq-list'>{_items(interpretation(findings, kin))}</ul></div>")
 
 
-def _table(title, heads, rows):
-    """heads: (name, right-aligned?) per column; rows: the text of each cell."""
+def _table(title, heads, rows, note=""):
+    """heads: (name, right-aligned?) per column; rows: the text of each cell; note: what a reader has to know first."""
     def line(tag, texts):
         cells = (f"<{tag}{' class=r' if right else ''}>{e(text)}</{tag}>" for text, (_, right) in zip(texts, heads))
         return f"<tr>{''.join(cells)}</tr>"
-    return (f"<div class='fq'><h2>{e(title)}</h2>"
+    note = note and f"<p class='fq-key'>{e(note)}</p>"
+    return (f"<div class='fq'><h2>{e(title)}</h2>{note}"
             f"<div class='fq-scroll' tabindex='0' role='region' aria-label='{e(title)}'><table>"
             f"<thead>{line('th', [name for name, _ in heads])}</thead>"
             f"<tbody>{''.join(line('td', row) for row in rows)}</tbody></table></div></div>")
 
 
 def sample_table(df):
-    heads = [("Sample", False), ("Time (min)", True), ("OD600", True), ("pH probe", True), ("pH meter", True),
-             ("Wet pellet (mg)", True), ("Note", False)]
-    return _table("Sample data", heads, [
-        (f"S{r['sample']}", number(r["t_min"], 0), number(r["od600"], 3), number(r["ph_probe"], 2),
-         number(r["ph_meter"], 2), number(r["pellet_recomputed_g"] * 1000, 1), sample_note(r))
-        for _, r in df.iterrows()])
+    return _table("Sample data", SAMPLE_COLUMNS, sample_rows(df), SAMPLE_BASIS)
 
 
 def rates_table(rates):
