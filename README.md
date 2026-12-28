@@ -25,6 +25,7 @@ Turning the same record into growth kinetics usually means retyping it into a sp
 
 ## What it does
 **Batch record checker** (data integrity and Good Documentation Practice)
+- Reports every reading that is missing or can't be read as one clear value. It never guesses one
 - Recalculates pellet weights and dilution-corrected absorbance
 - Cross-checks time points against clock times and between pages
 - Flags OD readings near the spectrophotometer limit, pH probe vs meter disagreement, and process deviations

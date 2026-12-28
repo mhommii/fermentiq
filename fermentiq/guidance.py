@@ -9,6 +9,8 @@ only says how to correct the record. Every check in html_report.ISSUE_NAMES must
 CORRECTION = "strike through the wrong entry with one line, write the correct value beside it, then initial and date"
 
 HOW_TO_FIX = {
+    "missing_reading": "Take the value from the logbook or instrument file and enter it as a late entry. If there is no "
+                       "such record, write 'not recorded'. Initial and date it, and never estimate a value.",
     "pellet_calc": f"Recalculate (tube + pellet) − tube, {CORRECTION}.",
     "pellet_negative": "Check the balance log or re-weigh if the tube still exists; if neither is possible, "
                        "keep the value, add a note that it is invalid, and exclude it from the analysis.",

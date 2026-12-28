@@ -13,7 +13,7 @@ from fermentiq.checks import run_checks
 from fermentiq.exports import build_chart_zip, build_excel, build_pdf
 from fermentiq.html_report import build_html_report, run_title
 from fermentiq.kinetics import analyze
-from fermentiq.parse_record import parse_record
+from fermentiq.parse_record import parse_record, read_values
 from fermentiq.report import md_escape, run_id
 from fermentiq.settings import AnalysisSettings
 
@@ -35,6 +35,11 @@ def hostile():
     sig = record.signatures
     for column in ("operator", "verifier", "raw"):
         sig[column] = [FORMULA if i % 2 else SCRIPT for i in range(len(sig))]
+    for sample, text in ((1, SCRIPT), (2, FORMULA)):  # where a reading should be: quoted by the findings
+        for table, field in ((record.process, "raw_temp_c"), (record.process, "raw_notes"), (record.pellets, "raw_streak"),
+                             (record.pellets, "raw_gram_observations"), (record.od, "raw_notes")):
+            table.loc[table["sample"] == sample, field] = text
+    record = read_values(record)
     settings = AnalysisSettings(organism=SCRIPT)
     return record, run_checks(record, settings), analyze(record, settings)
 

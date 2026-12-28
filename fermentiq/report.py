@@ -104,6 +104,9 @@ def questions_for_review(findings, df):
         return findings[findings["check"] == check]
 
     questions = []
+    if len(rows("missing_reading")):
+        questions.append("Does a logbook or an instrument file have the readings that are missing or unclear in the "
+                         "record?")
     for _, f in rows("time_cross_page").iterrows():
         questions.append(f"Sample {f['sample']}: which time is correct, {f['recorded']} or {f['expected']}?")
     for _, f in rows("pellet_negative").iterrows():

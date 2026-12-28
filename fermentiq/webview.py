@@ -16,7 +16,7 @@ from .html_report import ISSUE_NAMES, SEVERITY_LABELS
 from .report import interpretation, number, questions_for_review, verdict
 
 # Checks whose "recorded" text is copied from the record. The others describe what was found ("nothing selected").
-QUOTED = {"pellet_calc", "pellet_negative", "copied_value", "gram_inconsistent", "od_not_diluted", "od_near_saturation",
+QUOTED = {"missing_reading", "pellet_calc", "pellet_negative", "copied_value", "gram_inconsistent", "od_not_diluted", "od_near_saturation",
           "od_corrected_missing", "od_corrected_calc", "od_corrected_na", "time_vs_clock", "temp_deviation",
           "initials_missing", "self_verified", "initials_unknown", "date_format", "units_in_value",
           "inconsistent_terms"}
@@ -297,7 +297,7 @@ def rates_table(rates):
 # ---------- landing page ----------
 
 TABLE_NAMES = {"process": "Process table", "pellet": "Pellet and Gram stain table", "od": "OD600 table",
-               "": "Initials, dates and header"}
+               "": "Across the record"}
 
 
 def checks_index(found):

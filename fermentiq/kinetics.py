@@ -21,12 +21,13 @@ def growth_table(record, settings=None):
     od = record.od[record.od["used"]]
     pel = record.pellets[record.pellets["used"]]
 
-    df = proc[["sample", "clock_min", "time_point_min", "ph_probe", "ph_meter"]].merge(
+    df = proc[["sample", "elapsed_min", "time_point_min", "ph_probe", "ph_meter"]].merge(
         od[["sample", "a_raw_1", "df_1", "a_corrected_1"]], on="sample"
     ).merge(pel[["sample", "tube_g", "tube_pellet_g", "pellet_g"]], on="sample", how="left")
 
-    # Clock time is the most trustworthy time source (time points disagree between pages).
-    df["t_min"] = df["clock_min"] - df["clock_min"].iloc[0]
+    # Clock time is the most trustworthy time source (time points disagree between pages). The time point stands in
+    # where the clock time is blank or can't be right.
+    df["t_min"] = df["elapsed_min"].fillna(df["time_point_min"])
     df["t_h"] = df["t_min"] / 60
 
     # Use the dilution-corrected value when the sample was diluted.
