@@ -9,6 +9,7 @@ import pandas as pd
 from scipy.optimize import curve_fit
 from scipy.stats import linregress
 
+from .parse_record import RecordError
 from .settings import AnalysisSettings
 
 
@@ -113,9 +114,9 @@ def analyze(record, settings=None):
     settings = settings or AnalysisSettings()
     df = growth_table(record, settings)
     if len(df) < 3:
-        raise ValueError(f"only {len(df)} usable OD samples; at least 3 are needed for growth kinetics")
+        raise RecordError(f"only {len(df)} usable OD samples; at least 3 are needed for growth kinetics")
     mu = find_mu_max(df) or find_mu_max(df, min_r2=0.90)  # relax if no clean exponential stretch
     if mu is None:
-        raise ValueError("no straight exponential stretch in ln(OD600) (R² ≥ 0.90), so μmax can't be estimated")
+        raise RecordError("no straight exponential stretch in ln(OD600) (R² ≥ 0.90), so μmax can't be estimated")
     rates = label_phases(interval_rates(df), mu["mu_max_per_h"])
     return {"table": df, "mu_max": mu, "rates": rates, "logistic": fit_logistic(df), "settings": settings}

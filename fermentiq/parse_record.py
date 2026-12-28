@@ -252,7 +252,7 @@ def parse_record(pdf_path, source_name=None):
     missing = [name for name, rows in (("process", process_rows), ("pellet", pellet_rows), ("OD600", od_rows))
                if not rows]
     if missing:
-        raise RecordError(f"doesn't look like a BioFlo 120 batch record: no {', '.join(missing)} table found")
+        raise RecordError(f"this doesn't look like a BioFlo 120 batch record: no {', '.join(missing)} table found")
 
     return BatchRecord(
         source=source_name or str(pdf_path),

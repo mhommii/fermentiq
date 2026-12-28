@@ -6,11 +6,14 @@ from datetime import datetime
 # Every ASCII punctuation mark can be backslash-escaped in Markdown; escaping all of them also stops
 # Streamlit's own syntax (:red[...], :material/...:, $math$) and links or remote images ![](url).
 _MD_SPECIAL = re.compile(r"([!-/:-@\[-`{-~])")
+# Web and mail addresses become links even when escaped; an invisible character (word joiner) inside them stops that.
+_ADDRESS = re.compile(r"https?(?=:)|www(?=\.)|(?<=\S)(?=@)", re.IGNORECASE)
 
 
 def md_escape(text):
     """Make text from a PDF show literally in st.markdown: no links, images, formatting or new lines."""
-    return _MD_SPECIAL.sub(r"\\\1", " ".join(str(text).split()))
+    text = _ADDRESS.sub(lambda match: match[0] + "\u2060", " ".join(str(text).split()))
+    return _MD_SPECIAL.sub(r"\\\1", text)
 
 
 def sample_sort_key(sample):

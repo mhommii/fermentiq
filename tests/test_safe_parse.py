@@ -1,8 +1,11 @@
 """Upload safety: only real PDFs, a page limit, and a time limit on parsing."""
 
+import importlib.util
+import sys
 import time
 import tomllib
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fpdf import FPDF
@@ -50,13 +53,13 @@ def test_library_errors_stay_generic():
     # a library ValueError can quote bytes from the file; visitors must only see the generic message
     with pytest.raises(UploadRejected) as error:
         run_in_child(int, "secret-bytes-from-the-file", timeout_s=20)
-    assert str(error.value) == f"{UNREADABLE} (code ValueError)"  # the type name only, never the text
+    assert str(error.value) == f"{UNREADABLE}. Error code: ValueError"  # the type name only, never the text
 
 
 def test_memory_hungry_parse_is_stopped():
     with pytest.raises(UploadRejected) as error:
         run_in_child(bytearray, 2 * 1024 ** 3, timeout_s=20)  # 2 GB, over the 1 GB of growth allowed
-    assert str(error.value) == f"{UNREADABLE} (code memory)"
+    assert str(error.value) == f"{UNREADABLE}. Error code: memory"
 
 
 def test_memory_cap_is_on_top_of_start_up_size():
@@ -90,3 +93,16 @@ def test_parallel_parses_are_capped(monkeypatch):
     finally:
         sp._slots.release()
     assert run_in_child(abs, -3, timeout_s=20) == 3  # the slot is free again
+
+
+def test_reading_works_where_memory_cannot_be_capped(monkeypatch):
+    # Windows has no `resource` module: the app must still start there, and read a record
+    monkeypatch.setitem(sys.modules, "resource", None)
+    spec = importlib.util.find_spec("fermentiq.safe_parse")
+    windows = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(windows)
+    sent = []
+    pipe = SimpleNamespace(send=sent.append, close=lambda: None)
+    windows._child_main(pipe, windows._parse_in_child, (SAMPLE.read_bytes(), "sample.pdf", MAX_PAGES), 1024 ** 3)
+    status, record = sent[0]
+    assert status == "ok" and record.process["used"].sum() == 9

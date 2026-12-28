@@ -14,6 +14,7 @@ import pandas as pd
 import pdfplumber
 import pytest
 
+from fermentiq import checks
 from fermentiq.checks import run_checks
 from fermentiq.exports import build_chart_zip, build_excel, build_pdf
 from fermentiq.html_report import build_html_report
@@ -72,6 +73,23 @@ def test_findings(findings):
     assert flagged(findings, "od_near_saturation") == {"5", "6"}
     assert flagged(findings, "gram_inconsistent") == {"3"}
     assert flagged(findings, "initials_missing") == {"4"}
+
+
+def test_no_advice_gives_an_impossible_weight(findings):
+    pellets = findings[findings["check"] == "pellet_calc"].set_index("sample")
+    assert pellets.loc[3, "expected"] == "0.0124 g"
+    assert pellets.loc[2, "expected"] == "recalculated once the tube weights are corrected"  # the sum gives -0.1305 g
+    assert "can't be the weight of a pellet" in pellets.loc[2, "message"]
+    assert not findings["expected"].astype(str).str.contains(r"^-\d").any()
+
+
+def test_record_with_nothing_to_flag(record, kin, monkeypatch):
+    monkeypatch.setattr(checks, "ALL_CHECKS", [])
+    clean = run_checks(record)
+    assert len(clean) == 0 and verdict(clean)[1] == "Pass"
+    assert "Pass" in build_html_report(record, clean, kin)
+    assert build_pdf(record, clean, kin).startswith(b"%PDF")
+    assert build_excel(record, clean, kin).startswith(b"PK")
 
 
 def test_gram_type_setting(record):

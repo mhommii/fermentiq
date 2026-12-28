@@ -8,12 +8,16 @@ nothing about the file is logged.
 
 import io
 import multiprocessing as mp
-import resource
 import threading
 
 import pdfplumber
 
 from .parse_record import RecordError, parse_record
+
+try:
+    import resource
+except ImportError:  # Windows can't cap a process's memory; the page and time limits still hold there
+    resource = None
 
 MAX_PAGES = 30  # the typed batch record is about 10 pages
 TIMEOUT_S = 20  # the sample parses in about 1.5 s
@@ -64,8 +68,9 @@ def _child_main(conn, worker, payload, memory_limit):
     try:
         # numpy and friends reserve address space per CPU core at import, so the start-up size depends on
         # the machine: cap the growth on top of it, not the absolute size. MemoryError past this.
-        cap = _address_space_now() + memory_limit
-        resource.setrlimit(resource.RLIMIT_AS, (cap, cap))
+        start_size = _address_space_now()
+        if resource and start_size:  # known on Linux, where the live app runs
+            resource.setrlimit(resource.RLIMIT_AS, (start_size + memory_limit,) * 2)
         conn.send(("ok", worker(payload)))
     except (UploadRejected, RecordError) as error:  # only FermentIQ's own plain-language messages
         conn.send(("rejected", str(error)))
@@ -79,7 +84,7 @@ def _child_main(conn, worker, payload, memory_limit):
 
 def _unreadable(code):
     """The generic message plus a short code (an error type, never file content) to tell failures apart."""
-    return UploadRejected(f"{UNREADABLE} (code {code})")
+    return UploadRejected(f"{UNREADABLE}. Error code: {code}")
 
 
 def run_in_child(worker, payload, timeout_s, memory_limit=MEMORY_LIMIT_BYTES, queue_wait_s=QUEUE_WAIT_S):

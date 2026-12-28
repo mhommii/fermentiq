@@ -1,7 +1,7 @@
 # FermentIQ rules
 
-FermentIQ is a Streamlit app (`app.py`) plus a pure-Python package (`fermentiq/`) that reviews
-bioreactor batch records like a QA reviewer and works out growth kinetics.
+FermentIQ is a Streamlit app (`app.py` starts it, `fermentiq/webapp.py` holds its pages) plus a pure-Python
+package (`fermentiq/`) that reviews bioreactor batch records like a QA reviewer and works out growth kinetics.
 
 ## Data and safety
 - Python computes; models never do. Every number in a finding or report comes from Python code
